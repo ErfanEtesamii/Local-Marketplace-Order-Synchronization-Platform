@@ -905,3 +905,24 @@ def test_clear_empty_queue_and_while_running_and_voids_a_pending_preview(repo, w
     assert "وسط ارسال" in tg.to(BOSS)[-1]
     _cb(ctl, repo, BOSS, "sms:clear")                             # confirm tap is refused too
     assert repo.count_pending_customer_sms() == 1 and ctl._load(repo)["state"] == "running"
+
+
+@respx.mock
+def test_batch_text_uses_each_customers_first_name(repo, world):
+    from dataclasses import replace
+    from src.customer_sms import build_message
+    tg, sms, ctl, _ = world
+    local = respx.post(f"{LOCAL}/message").mock(side_effect=[
+        httpx.Response(202, json={"id": f"m{i}", "state": "Pending"}) for i in (1, 2)])
+    for i in (1, 2):
+        respx.get(f"{LOCAL}/message/m{i}").mock(
+            return_value=httpx.Response(200, json={"id": f"m{i}", "state": "Sent"}))
+    respx.post(f"{CLOUD}/3rdparty/v1/messages").mock(return_value=httpx.Response(202))
+    for i, name in ((1, "جواد رضایی"), (2, None)):
+        o = replace(_order(str(i), f"0912123456{i}", i), customer_full_name=name)
+        sms.enqueue(o, repo, now=T0 + timedelta(minutes=i))
+    _go(ctl, repo)
+    for i in range(0, 200):
+        ctl.tick(repo, T0 + timedelta(hours=1, seconds=10 * i))
+    texts = [json.loads(c.request.content)["textMessage"]["text"] for c in local.calls]
+    assert texts == [build_message("جواد"), build_message(None)]

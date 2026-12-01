@@ -635,3 +635,44 @@ def test_unconfirmed_message_holds_the_queue_until_the_phone_sends_it(repo, monk
     assert post.call_count == 1                  # 5-minute gap counts from the confirmation
     n.process_due(repo, now=back + timedelta(minutes=5))
     assert post.call_count == 2
+
+
+# ---- پیامک ۱ personalised with the customer's first name (2026-12-01) ----
+
+from src.customer_sms import build_message, first_name_of
+
+
+def test_message_text_is_the_new_wording():
+    assert build_message("جواد") == (
+        "جواد جان،\nسفارشت در فراز هنر ثبت و در حال پردازشه.\nfarazhonar.com"
+    )
+    assert build_message(None).startswith("دوست جان،")
+
+
+@pytest.mark.parametrize("full,expected", [
+    ("جواد رضایی", "جواد"),
+    ("  آقای   مهدی موسوی ", "مهدی"),
+    ("خانم دکتر سارا احمدی", "سارا"),
+    ("عليرضا كريمي", "علیرضا"),      # Arabic ي/ك normalised
+    ("سارا", "سارا"),
+    ("آقای", None),
+    ("", None),
+    (None, None),
+    ("0912 1234567", None),
+])
+def test_first_name_of(full, expected):
+    assert first_name_of(full) == expected
+
+
+@respx.mock
+def test_name_comes_from_the_order_and_is_used_in_the_sent_text(repo):
+    import json
+    route = respx.post(f"{GATEWAY}/message").mock(return_value=httpx.Response(202, json={}))
+    n = CustomerSmsNotifier()
+    order = _order(oid="77")
+    order = NormalizedOrder(**{**order.__dict__, "customer_full_name": "جواد رضایی"})
+    n.enqueue(order, repo, now=CREATED)
+    assert repo.get_customer_sms_first_name("basalam", "77") == "جواد"
+    n.process_due(repo, now=CREATED + timedelta(hours=5, minutes=1))
+    body = json.loads(route.calls[0].request.content)
+    assert body["textMessage"]["text"] == build_message("جواد")

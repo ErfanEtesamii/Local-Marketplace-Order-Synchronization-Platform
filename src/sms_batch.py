@@ -46,7 +46,7 @@ from math import ceil
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 
-from src.customer_sms import MESSAGE_TEXT, CustomerSmsError, CustomerSmsNotifier
+from src.customer_sms import MESSAGE_TEXT, CustomerSmsError, CustomerSmsNotifier, build_message
 from src.db.repository import Repository
 from src.logger import get_logger
 
@@ -808,7 +808,12 @@ class SmsBatchController:
                 return  # next one on the next tick, no waiting
 
         try:
-            route, gateway_id = self._sms._send(phone, MESSAGE_TEXT, now, ttl=self._ttl_seconds())
+            route, gateway_id = self._sms._send(
+                phone,
+                build_message(repo.get_customer_sms_first_name(platform, order_id)),
+                now,
+                ttl=self._ttl_seconds(),
+            )
         except CustomerSmsError as exc:
             self._finish(repo, state, f"ارسال سفارش {order_id} ({platform}) ممکن نشد: {exc}")
             return

@@ -78,15 +78,40 @@ log = get_logger(__name__)
 # depending on tzdata being installed on the Windows host.
 _TEHRAN = timezone(timedelta(hours=3, minutes=30))
 
-# The text of پیامک ۱, exactly as supplied by the client (2026-11-21).
-# Emoji make this a Unicode SMS (70 chars/segment), so it is billed/sent as
-# several segments - the gateway handles multipart automatically.
-MESSAGE_TEXT = (
-    "هنر دوست عزیز ✨\n"
-    "صمیمانه از اینکه فروشگاه \"فراز هنر\" را برای خرید خود انتخاب فرمودید، سپاسگزاریم.\n"
-    "سفارش شما با نهایت دقت در حال آماده‌سازی است و به‌زودی ارسال خواهد شد.📦\n"
-    "🌐farazhonar.com"
-)
+# The text of پیامک ۱ (client request, 2026-12-01): "<first name> جان،" taken
+# from the order, then the fixed sentence and the site. Emoji-free on purpose,
+# but Persian still makes it a Unicode SMS, so the gateway sends it in parts.
+_NAME_FALLBACK = "دوست"
+_HONORIFICS = {"آقای", "اقای", "خانم", "جناب", "سرکار", "دکتر", "مهندس", "استاد", "حاج", "حاجی", "سید", "آقا", "اقا"}
+
+
+def first_name_of(full_name: str | None) -> str | None:
+    """First name from an order's customer name: first word, skipping titles
+    such as آقای / خانم / دکتر; Arabic ي/ك normalised; control characters
+    removed. None when nothing usable is left."""
+    if not full_name:
+        return None
+    cleaned = re.sub(r"[\u0000-\u001f\u200b-\u200f\u202a-\u202e]", " ", str(full_name))
+    cleaned = cleaned.replace("ي", "ی").replace("ك", "ک")
+    words = [w.strip(".،,:؛-_()") for w in cleaned.split()]
+    words = [w for w in words if w]
+    while len(words) > 1 and words[0] in _HONORIFICS:
+        words.pop(0)
+    if not words or words[0] in _HONORIFICS:
+        return None
+    name = words[0]
+    if len(name) > 25 or re.fullmatch(r"[\d+]+", name):
+        return None
+    return name
+
+
+def build_message(first_name: str | None) -> str:
+    """The پیامک ۱ text for one customer (see first_name_of)."""
+    return f"{first_name or _NAME_FALLBACK} جان،\nسفارشت در فراز هنر ثبت و در حال پردازشه.\nfarazhonar.com"
+
+
+# Sample text (no name known) - used by the admin test button.
+MESSAGE_TEXT = build_message(None)
 
 _PERSIAN_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
 
@@ -300,7 +325,8 @@ class CustomerSmsNotifier:
             delay = timedelta(hours=_env_int("CUSTOMER_SMS_DELAY_HOURS", 5))
             send_after = self._apply_quiet_hours(created + delay)
             if repository.enqueue_customer_sms(
-                order.source, order.source_order_id, phone, send_after
+                order.source, order.source_order_id, phone, send_after,
+                first_name=first_name_of(order.customer_full_name),
             ):
                 log.info(
                     "customer_sms: queued %s order %s for %s",
@@ -458,7 +484,11 @@ class CustomerSmsNotifier:
                     )
                     continue
                 try:
-                    route_used, gateway_id = self._send(phone, MESSAGE_TEXT, now)
+                    route_used, gateway_id = self._send(
+                        phone,
+                        build_message(repository.get_customer_sms_first_name(platform, order_id)),
+                        now,
+                    )
                 except CustomerSmsOffline as exc:
                     # No internet / phone unreachable: not a failure of this
                     # message. Leave the row untouched (no attempt counted,

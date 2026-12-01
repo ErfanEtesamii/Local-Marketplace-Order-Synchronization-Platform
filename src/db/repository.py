@@ -278,6 +278,7 @@ CREATE TABLE IF NOT EXISTS customer_sms_queue (
     gateway_route   TEXT,
     accepted_at     TEXT,
     batch_id        TEXT,
+    first_name      TEXT,
     PRIMARY KEY (platform, source_order_id)
 );
 """
@@ -344,7 +345,7 @@ class Repository:
             # customer_sms_queue.due_at (original due time, never moved by
             # retry backoff) was added right after the table itself; same
             # "duplicate column" tolerance as above for fresh/migrated DBs.
-            for column in ("due_at", "gateway_id", "gateway_route", "accepted_at", "batch_id"):
+            for column in ("due_at", "gateway_id", "gateway_route", "accepted_at", "batch_id", "first_name"):
                 try:
                     conn.execute(f"ALTER TABLE customer_sms_queue ADD COLUMN {column} TEXT")
                 except sqlite3.OperationalError:
@@ -728,7 +729,8 @@ class Repository:
     # See customer_sms_queue in the schema above and src/customer_sms.py.
 
     def enqueue_customer_sms(
-        self, platform: str, source_order_id: str, phone: str, send_after: datetime
+        self, platform: str, source_order_id: str, phone: str, send_after: datetime,
+        first_name: str | None = None,
     ) -> bool:
         """Schedule the first customer SMS for this order. INSERT OR
         IGNORE on the (platform, source_order_id) key, so calling this
@@ -739,14 +741,25 @@ class Repository:
             cur = conn.execute(
                 """
                 INSERT OR IGNORE INTO customer_sms_queue
-                    (platform, source_order_id, phone, send_after, status, due_at)
-                VALUES (?, ?, ?, ?, 'pending', ?)
+                    (platform, source_order_id, phone, send_after, status, due_at, first_name)
+                VALUES (?, ?, ?, ?, 'pending', ?, ?)
                 """,
                 (platform, source_order_id, phone,
                  send_after.astimezone(timezone.utc).isoformat(),
-                 send_after.astimezone(timezone.utc).isoformat()),
+                 send_after.astimezone(timezone.utc).isoformat(),
+                 first_name),
             )
             return cur.rowcount > 0
+
+    def get_customer_sms_first_name(self, platform: str, source_order_id: str) -> str | None:
+        """First name saved with the queued SMS (None for rows queued before
+        this existed, or when the order had no usable name)."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT first_name FROM customer_sms_queue WHERE platform = ? AND source_order_id = ?",
+                (platform, source_order_id),
+            ).fetchone()
+        return row[0] if row and row[0] else None
 
     def get_due_customer_sms(
         self, now: datetime, max_attempts: int, limit: int
