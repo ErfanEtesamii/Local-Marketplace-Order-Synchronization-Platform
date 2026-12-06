@@ -1190,3 +1190,53 @@ def test_blank_stage_title_disables_the_snappshop_routing(monkeypatch):
 def test_unknown_stage_title_falls_back_to_the_default_stage(monkeypatch):
     got = _stage_deal_body("snappshop", monkeypatch, {"DIDAR_PIPELINE_STAGE_TITLE_SNAPPSHOP": "ندارد"})
     assert got == "stage-1"
+
+
+@respx.mock
+def test_digikala_express_deals_go_to_the_express_stage_both_stores(monkeypatch):
+    for src in ("digikala", "digikala2"):
+        with respx.mock:
+            assert _stage_deal_body_ex(src, monkeypatch, "EXPRESS") == "stage-express"
+
+
+@respx.mock
+def test_digikala_normal_or_unknown_deals_keep_the_default_stage(monkeypatch):
+    assert _stage_deal_body_ex("digikala", monkeypatch, "NORMAL") == "stage-1"
+    assert _stage_deal_body_ex("digikala", monkeypatch, None) == "stage-1"
+
+
+@respx.mock
+def test_digikala_express_stage_id_env_wins(monkeypatch):
+    got = _stage_deal_body_ex(
+        "digikala", monkeypatch, "EXPRESS", {"DIDAR_PIPELINE_STAGE_ID_DIGIKALA_EXPRESS": "forced"}
+    )
+    assert got == "forced"
+
+
+def _stage_deal_body_ex(source, monkeypatch, method, env=None):
+    for key in ("DIDAR_PIPELINE_STAGE_ID_DIGIKALA_EXPRESS", "DIDAR_PIPELINE_STAGE_TITLE_DIGIKALA_EXPRESS"):
+        monkeypatch.delenv(key, raising=False)
+    for key, value in (env or {}).items():
+        monkeypatch.setenv(key, value)
+    _mock_categories()
+    _mock_deal_labels()
+    _mock_product_search_no_match()
+    respx.post("https://app.didar.me/api/product/save").mock(
+        return_value=httpx.Response(200, json={"Response": {"Product": {"Id": "p-1"}}})
+    )
+    respx.post("https://app.didar.me/api/pipeline/list/0").mock(
+        return_value=httpx.Response(200, json={"Response": [
+            {"Id": "p1", "Stages": [
+                {"Id": "stage-1", "Title": "مشتری جدید"},
+                {"Id": "stage-express", "Title": "اکسپرس"},
+            ]},
+        ]})
+    )
+    route = respx.post("https://app.didar.me/api/deal/save_v2").mock(
+        return_value=httpx.Response(200, json={"Response": {"Deal": {"Id": "d-1"}}})
+    )
+    DidarDealClient(config=_CFG).create_deal(
+        contact_id="c-1", display_name="Someone",
+        order=replace(_ORDER, source=source, shipping_method=method),
+    )
+    return json.loads(route.calls[0].request.content)["Deal"]["PipelineStageId"]

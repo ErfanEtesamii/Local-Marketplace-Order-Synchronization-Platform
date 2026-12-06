@@ -60,6 +60,7 @@ from src.didar.deal_channel_report import (
 from src.didar.contact_client import DidarApiError
 from src.didar.product_client import DidarProductClient
 from src.http_utils import default_retry, raise_for_status_with_body
+from src.express_alert import is_express_order
 from src.logger import get_logger
 from src.marketplaces.base import NormalizedOrder
 from src.marketplaces.warehouse_base import WarehouseShipmentItem
@@ -372,20 +373,9 @@ class DidarDealClient:
         raise_for_status_with_body(resp)
         return resp.json()
 
-    def _stage_id_for_source(self, source: str) -> str:
-        """Pipeline stage (Kanban column) a new deal of `source` lands in.
-
-        Order: DIDAR_PIPELINE_STAGE_ID_<SOURCE> -> stage whose Title equals
-        DIDAR_PIPELINE_STAGE_TITLE_<SOURCE> (looked up in the configured
-        pipeline via POST /pipeline/list/0) -> the default
-        DIDAR_PIPELINE_STAGE_ID. Never raises: a failed lookup logs and
-        falls back to the default stage, so an order is never lost over it.
-        """
-        stage_id, title = self._config.stage_override_for_source(source)
-        if stage_id:
-            return stage_id
-        if not title:
-            return self._config.pipeline_stage_id
+    def _stage_id_for_title(self, title: str, source: str) -> str:
+        """Id of the stage titled `title` in the configured pipeline, or the
+        default stage (logged) when it can't be found. Never raises."""
         try:
             if self._stage_id_by_title is None:
                 resp = self._client.post(
@@ -417,6 +407,34 @@ class DidarDealClient:
             )
             return self._config.pipeline_stage_id
         return wanted
+
+    def _stage_id_for_order(self, order) -> str:
+        """Stage for one order: Digikala 3-hour (DigiExpress) orders of both
+        Digikala stores go to the express column, everything else follows
+        _stage_id_for_source()."""
+        if order.source in ("digikala", "digikala2") and is_express_order(order):
+            stage_id, title = self._config.digikala_express_stage()
+            if stage_id:
+                return stage_id
+            if title:
+                return self._stage_id_for_title(title, order.source)
+        return self._stage_id_for_source(order.source)
+
+    def _stage_id_for_source(self, source: str) -> str:
+        """Pipeline stage (Kanban column) a new deal of `source` lands in.
+
+        Order: DIDAR_PIPELINE_STAGE_ID_<SOURCE> -> stage whose Title equals
+        DIDAR_PIPELINE_STAGE_TITLE_<SOURCE> (looked up in the configured
+        pipeline via POST /pipeline/list/0) -> the default
+        DIDAR_PIPELINE_STAGE_ID. Never raises: a failed lookup logs and
+        falls back to the default stage, so an order is never lost over it.
+        """
+        stage_id, title = self._config.stage_override_for_source(source)
+        if stage_id:
+            return stage_id
+        if not title:
+            return self._config.pipeline_stage_id
+        return self._stage_id_for_title(title, source)
 
     def _label_id_by_title_map(self) -> dict[str, str]:
         """Title -> Id map for every Deal Label, built once per client
@@ -1307,7 +1325,7 @@ class DidarDealClient:
             "Title": f"معامله {display_name}".strip(),
             "PersonId": contact_id,
             "PipelineId": self._config.pipeline_id,
-            "PipelineStageId": self._stage_id_for_source(order.source),
+            "PipelineStageId": self._stage_id_for_order(order),
             "Description": _build_description(order),
             # TAX FIX (client feedback, 2026-09 - "عوارض و مالیات باید صفر
             # باشه، کد 10 درصد میذاره"): the old code only sent

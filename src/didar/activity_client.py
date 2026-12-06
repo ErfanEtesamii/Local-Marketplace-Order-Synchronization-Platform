@@ -400,8 +400,13 @@ class DidarActivityClient:
         ship_time: datetime | None,
         ship_attachments: list[tuple[bytes, str, str]] | None = None,
         ship_activity_advance: timedelta | None = None,
+        skip_titles: frozenset[str] = frozenset(),
     ) -> None:
         """
+        skip_titles: checklist items NOT created for this deal (client
+        request 2026-12: SnappShop express orders get neither "تماس جدید"
+        nor "پیامک 2").
+
         ship_activity_advance, when given, moves ONLY the "ارسال محصول"
         item's due date that much EARLIER than the normal ship-time rule
         (client request 2026-10: Digikala orders' ship activity must be
@@ -437,8 +442,8 @@ class DidarActivityClient:
         longer skips the checklist - see _DEFAULT_SHIP_DELAY above.
         """
         missing_types = sorted({
-            config_attr for _, config_attr in POST_SALE_CHECKLIST
-            if not self._activity_type_id(config_attr)
+            config_attr for title, config_attr in POST_SALE_CHECKLIST
+            if title not in skip_titles and not self._activity_type_id(config_attr)
         })
         if missing_types:
             log.warning(
@@ -465,6 +470,8 @@ class DidarActivityClient:
             due_dates[SHIP_ACTIVITY_TITLE] = due_dates[SHIP_ACTIVITY_TITLE] - ship_activity_advance
 
         for title, config_attr in POST_SALE_CHECKLIST:
+            if title in skip_titles:
+                continue
             try:
                 activity_id = self.create_activity(
                     deal_id=deal_id,

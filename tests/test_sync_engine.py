@@ -1518,3 +1518,24 @@ def test_snappshop_note_is_added_on_the_retry_path_too(repo, synced_ids_file):
 
     assert activity_client.notes == [("deal-1", "اسنپ اکسپرس : تهران")]
     assert repo.has_snappshop_note_been_added("snappshop", "1") is True
+
+def test_digikala_express_order_gets_the_three_hour_note_once(repo, synced_ids_file, monkeypatch):
+    monkeypatch.delenv("DIGIKALA_EXPRESS_NOTE_TEXT", raising=False)
+    adapter = FakeAdapter("digikala", list_orders=[_snappshop_order("digikala", "1", "EXPRESS")])
+    activity_client = FakeDidarActivityClient()
+    engine = _snappshop_engine(repo, synced_ids_file, adapter, activity_client)
+    engine.run_once()
+    assert activity_client.notes == [("deal-1", "ارسال ۳ ساعته دیجی‌کالا")]
+    engine._add_digikala_express_note(_snappshop_order("digikala", "1", "EXPRESS"), "deal-1")
+    assert len(activity_client.notes) == 1          # never a second note
+
+
+def test_digikala_normal_order_and_blank_text_get_no_note(repo, synced_ids_file, monkeypatch):
+    adapter = FakeAdapter("digikala", list_orders=[_snappshop_order("digikala", "1", "NORMAL")])
+    activity_client = FakeDidarActivityClient()
+    _snappshop_engine(repo, synced_ids_file, adapter, activity_client).run_once()
+    assert activity_client.notes == []
+    monkeypatch.setenv("DIGIKALA_EXPRESS_NOTE_TEXT", "")
+    adapter2 = FakeAdapter("digikala2", list_orders=[_snappshop_order("digikala2", "2", "EXPRESS")])
+    _snappshop_engine(repo, synced_ids_file, adapter2, activity_client).run_once()
+    assert activity_client.notes == []

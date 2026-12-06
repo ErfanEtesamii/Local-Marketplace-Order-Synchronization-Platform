@@ -306,6 +306,17 @@ class DidarConfig:
             title = "اکسپرس" if source in ("snappshop", "snappshop2") else ""
         return stage_id, title.strip()
 
+    @staticmethod
+    def digikala_express_stage() -> tuple[str, str]:
+        """(stage_id, stage_title) for Digikala 3-hour (DigiExpress) deals,
+        both Digikala stores (client request 2026-12): the "اکسپرس" column.
+        DIDAR_PIPELINE_STAGE_ID_DIGIKALA_EXPRESS wins over
+        DIDAR_PIPELINE_STAGE_TITLE_DIGIKALA_EXPRESS (default "اکسپرس");
+        a blank title turns the routing off."""
+        stage_id = _get("DIDAR_PIPELINE_STAGE_ID_DIGIKALA_EXPRESS").strip()
+        title = os.getenv("DIDAR_PIPELINE_STAGE_TITLE_DIGIKALA_EXPRESS")
+        return stage_id, ("اکسپرس" if title is None else title.strip())
+
     @property
     def deal_label_title_by_source(self) -> dict[str, str]:
         return {

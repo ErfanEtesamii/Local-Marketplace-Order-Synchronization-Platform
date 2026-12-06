@@ -693,11 +693,36 @@ class SyncEngine:
             # alert - see _add_snappshop_warehouse_note's docstring.
             # No-op for every source other than snappshop/snappshop2.
             self._add_snappshop_warehouse_note(order, deal_id)
+            self._add_digikala_express_note(order, deal_id)
         except Exception as exc:
             log.exception(
                 "sync_engine: failed to sync %s order %s", order.source, order.source_order_id
             )
             self._repo.record_failure(order.source, order.source_order_id, str(exc))
+
+    def _add_digikala_express_note(self, order: NormalizedOrder, deal_id: str) -> None:
+        """Client request 2026-12: Digikala 3-hour (DigiExpress) orders of both
+        Digikala stores get one Didar note (DIGIKALA_EXPRESS_NOTE_TEXT, default
+        "ارسال ۳ ساعته دیجی‌کالا"; blank = off). Same fire-and-forget contract
+        and once-per-order guard as _add_snappshop_warehouse_note (same
+        bookkeeping table, keyed by source + order id)."""
+        if order.source not in ("digikala", "digikala2") or not is_express_order(order):
+            return
+        text = os.getenv("DIGIKALA_EXPRESS_NOTE_TEXT", "ارسال ۳ ساعته دیجی‌کالا").strip()
+        if not text or settings.dry_run:
+            return
+        if self._repo.has_snappshop_note_been_added(order.source, order.source_order_id):
+            return
+        try:
+            self._didar_activity_client.create_note(deal_id, text)
+        except Exception:
+            log.exception(
+                "sync_engine: failed to add Digikala express note ('%s') to deal %s "
+                "(order %s %s) - will retry on the next poll/retry cycle",
+                text, deal_id, order.source, order.source_order_id,
+            )
+            return
+        self._repo.mark_snappshop_note_added(order.source, order.source_order_id)
 
     def _add_snappshop_warehouse_note(self, order: NormalizedOrder, deal_id: str) -> None:
         """Adds exactly one Didar note classifying a SnappShop order as
@@ -1032,6 +1057,7 @@ class SyncEngine:
                 # See the matching call/comment in _sync_one_order() -
                 # same reasoning applies to the retry path.
                 self._add_snappshop_warehouse_note(order, deal_id)
+                self._add_digikala_express_note(order, deal_id)
                 log.info(
                     "sync_engine: retry succeeded for %s order %s",
                     failure.platform, failure.source_order_id,

@@ -416,3 +416,28 @@ def test_ship_activity_advance_moves_only_ship_item_one_day_earlier():
         want = expected[activity["Title"]]
         want_str = want.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + f"{want.microsecond // 1000:03d}Z"
         assert activity["DueDate"] == want_str
+
+
+@respx.mock
+def test_skip_titles_leaves_those_checklist_items_out():
+    route = respx.post("https://app.didar.me/api/activity/save").mock(
+        return_value=httpx.Response(200, json={"Response": {"Id": "a-x"}})
+    )
+    DidarActivityClient(config=_CFG_WITH_TYPES).create_post_sale_checklist(
+        deal_id="deal-1", order_registered_at=_REGISTERED, ship_time=_SHIP,
+        skip_titles=frozenset({"تماس جدید", "پیامک 2"}),
+    )
+    titles = [_json.loads(c.request.content)["Activity"]["Title"] for c in route.calls]
+    assert titles == ["پیامک 1", "ارسال محصول", "پیامک 3", "تماس رضایت"]
+
+
+@respx.mock
+def test_a_skipped_item_with_an_unconfigured_type_does_not_cancel_the_checklist():
+    route = respx.post("https://app.didar.me/api/activity/save").mock(
+        return_value=httpx.Response(200, json={"Response": {"Id": "a-x"}})
+    )
+    DidarActivityClient(config=_CFG_MISSING_SMS2).create_post_sale_checklist(
+        deal_id="deal-1", order_registered_at=_REGISTERED, ship_time=_SHIP,
+        skip_titles=frozenset({"پیامک 2"}),
+    )
+    assert route.call_count == len(POST_SALE_CHECKLIST) - 1

@@ -61,7 +61,6 @@ def test_snappshop_warehouse_orders_get_only_ship_activity():
 
 def test_snappshop_express_vendor_delivery_and_account2_keep_full_checklist():
     for order in (
-        _snapp("EXPRESS", False),
         _snapp("NORMAL", True),            # vendor delivery (address populated)
         _snapp("NORMAL", None),            # unknown -> old behaviour
         _snapp("FBM", False, "snappshop2"),  # account 2 has no warehouse modes
@@ -70,6 +69,25 @@ def test_snappshop_express_vendor_delivery_and_account2_keep_full_checklist():
         svc.sync_order(order)
         acts.create_ship_only_activity.assert_not_called()
         acts.create_post_sale_checklist.assert_called_once()
+        assert acts.create_post_sale_checklist.call_args.kwargs["skip_titles"] == frozenset()
+
+
+def test_snappshop_express_orders_skip_call1_and_sms2_on_both_accounts():
+    for source in ("snappshop", "snappshop2"):
+        svc, acts = _svc()
+        svc.sync_order(_snapp("EXPRESS", False, source))
+        acts.create_ship_only_activity.assert_not_called()
+        assert acts.create_post_sale_checklist.call_args.kwargs["skip_titles"] == frozenset(
+            {"تماس جدید", "پیامک 2"}
+        )
+
+
+def test_other_express_orders_keep_the_full_checklist():
+    import dataclasses
+    for src in ("digikala", "basalam"):
+        svc, acts = _svc()
+        svc.sync_order(dataclasses.replace(_order(src), shipping_method="EXPRESS"))
+        assert acts.create_post_sale_checklist.call_args.kwargs["skip_titles"] == frozenset()
 
 
 def test_snappshop_warehouse_kind_and_note_texts():

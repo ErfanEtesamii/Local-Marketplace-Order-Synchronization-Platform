@@ -15,6 +15,7 @@ from src.config import settings
 from src.didar.activity_client import DidarActivityClient
 from src.didar.contact_client import DidarContactClient
 from src.didar.deal_client import DidarDealClient
+from src.express_alert import is_express_order
 from src.logger import get_logger
 from src.marketplaces.base import NormalizedOrder
 from src.snappshop_order_type import snappshop_warehouse_kind
@@ -28,6 +29,9 @@ _SNAPPSHOP_DEFAULT_SHIP_DELAY = timedelta(days=2)
 # Client request 2026-10: for Digikala customer orders the "ارسال محصول"
 # activity's due date is one day earlier than the normal ship-time rule.
 _DIGIKALA_SOURCES = ("digikala", "digikala2")
+# Client request 2026-12: SnappShop EXPRESS orders (both accounts) get the
+# checklist without these two items.
+_SNAPPSHOP_EXPRESS_SKIPPED_ITEMS = frozenset({"تماس جدید", "پیامک 2"})
 _DIGIKALA_SHIP_ACTIVITY_ADVANCE = timedelta(days=1)
 
 
@@ -124,6 +128,11 @@ class DidarSyncService:
             ship_attachments=_fetch_product_images(order),
             ship_activity_advance=(
                 _DIGIKALA_SHIP_ACTIVITY_ADVANCE if order.source in _DIGIKALA_SOURCES else None
+            ),
+            skip_titles=(
+                _SNAPPSHOP_EXPRESS_SKIPPED_ITEMS
+                if order.source in ("snappshop", "snappshop2") and is_express_order(order)
+                else frozenset()
             ),
         )
 
