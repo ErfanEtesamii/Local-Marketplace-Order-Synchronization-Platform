@@ -1196,23 +1196,24 @@ def test_unknown_stage_title_falls_back_to_the_default_stage(monkeypatch):
 def test_digikala_express_deals_go_to_the_express_stage_both_stores(monkeypatch):
     for src in ("digikala", "digikala2"):
         with respx.mock:
-            assert _stage_deal_body_ex(src, monkeypatch, True) == "stage-express"
+            assert _stage_deal_body_ex(src, monkeypatch, "EXPRESS") == "stage-express"
 
 
 @respx.mock
 def test_digikala_normal_or_unknown_deals_keep_the_default_stage(monkeypatch):
-    assert _stage_deal_body_ex("digikala", monkeypatch, False) == "stage-1"   # plain DigiExpress SBS row, not 3-hour
+    assert _stage_deal_body_ex("digikala", monkeypatch, "NORMAL") == "stage-1"
+    assert _stage_deal_body_ex("digikala", monkeypatch, None) == "stage-1"
 
 
 @respx.mock
 def test_digikala_express_stage_id_env_wins(monkeypatch):
     got = _stage_deal_body_ex(
-        "digikala", monkeypatch, True, {"DIDAR_PIPELINE_STAGE_ID_DIGIKALA_EXPRESS": "forced"}
+        "digikala", monkeypatch, "EXPRESS", {"DIDAR_PIPELINE_STAGE_ID_DIGIKALA_EXPRESS": "forced"}
     )
     assert got == "forced"
 
 
-def _stage_deal_body_ex(source, monkeypatch, three_hour, env=None):
+def _stage_deal_body_ex(source, monkeypatch, method, env=None):
     for key in ("DIDAR_PIPELINE_STAGE_ID_DIGIKALA_EXPRESS", "DIDAR_PIPELINE_STAGE_TITLE_DIGIKALA_EXPRESS"):
         monkeypatch.delenv(key, raising=False)
     for key, value in (env or {}).items():
@@ -1236,6 +1237,6 @@ def _stage_deal_body_ex(source, monkeypatch, three_hour, env=None):
     )
     DidarDealClient(config=_CFG).create_deal(
         contact_id="c-1", display_name="Someone",
-        order=replace(_ORDER, source=source, shipping_method="EXPRESS", is_three_hour=three_hour),
+        order=replace(_ORDER, source=source, shipping_method=method),
     )
     return json.loads(route.calls[0].request.content)["Deal"]["PipelineStageId"]

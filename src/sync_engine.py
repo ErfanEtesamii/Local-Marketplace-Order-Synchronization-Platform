@@ -706,7 +706,7 @@ class SyncEngine:
         "ارسال ۳ ساعته دیجی‌کالا"; blank = off). Same fire-and-forget contract
         and once-per-order guard as _add_snappshop_warehouse_note (same
         bookkeeping table, keyed by source + order id)."""
-        if order.source not in ("digikala", "digikala2") or not order.is_three_hour:
+        if order.source not in ("digikala", "digikala2") or not is_express_order(order):
             return
         text = os.getenv("DIGIKALA_EXPRESS_NOTE_TEXT", "ارسال ۳ ساعته دیجی‌کالا").strip()
         if not text or settings.dry_run:

@@ -412,7 +412,7 @@ class DidarDealClient:
         """Stage for one order: Digikala 3-hour (DigiExpress) orders of both
         Digikala stores go to the express column, everything else follows
         _stage_id_for_source()."""
-        if order.source in ("digikala", "digikala2") and order.is_three_hour:
+        if order.source in ("digikala", "digikala2") and is_express_order(order):
             stage_id, title = self._config.digikala_express_stage()
             if stage_id:
                 return stage_id
