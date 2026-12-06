@@ -337,12 +337,10 @@ class BasalamAdapter(MarketplaceAdapter):
             # (see NormalizedOrder.customer_address's docstring).
             customer_address=recipient.get("postal_address") or None,
             customer_postal_code=recipient.get("postal_code") or None,
-            # Only the city name is confirmed here - customer.city.parent
-            # (which would presumably be the province) is documented only
-            # as an untyped/empty object in the gateway spec, with no
-            # confirmed field name for the province's own title. Leaving
-            # customer_province unset rather than guessing a key, same
-            # caution as Faraz Honar's billing.state note above.
+            # Province = city.parent.title. Confirmed 2026-12 on Basalam's
+            # vendor panel order list (customer_data.city.parent.title, e.g.
+            # city "میبد" -> parent "یزد"; parent.parent is null).
+            customer_province=((city.get("parent") or {}).get("title") if isinstance(city.get("parent"), dict) else None) or None,
             customer_city=city.get("title") or None,
             # Same confirmed field as _normalize_list_item - see its comment.
             ship_time=_parse_date_or_none(raw.get("estimate_send_at")),

@@ -106,7 +106,7 @@ def test_fetch_order_detail_includes_items_and_customer():
                             "postal_code": "1234567890",
                             "postal_address": "تهران، خیابان ولیعصر، پلاک ۱۰",
                         },
-                        "city": {"title": "تهران"},
+                        "city": {"title": "تهران", "parent": {"id": 10, "parent": None, "title": "تهران"}},
                     },
                 },
                 "estimate_send_at": "2026-08-12T18:00:00Z",
@@ -132,6 +132,7 @@ def test_fetch_order_detail_includes_items_and_customer():
     assert order.customer_postal_code == "1234567890"
     assert order.customer_address == "تهران، خیابان ولیعصر، پلاک ۱۰"
     assert order.customer_city == "تهران"
+    assert order.customer_province == "تهران"
     assert order.ship_time == datetime(2026, 8, 12, 18, 0, tzinfo=timezone.utc)
     assert order.product_image_url == "https://cdn.basalam.com/photos/4242-original.jpg"
 
