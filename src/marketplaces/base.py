@@ -143,6 +143,10 @@ class NormalizedOrder:
     # populated (it is only for vendor-delivered orders - see
     # src/snappshop_order_type.py). None = unknown / not applicable.
     has_delivery_address: bool | None = None
+    # True only for Digikala 3-hour ("ارسال ۳ ساعته") shipments, i.e. rows that
+    # came from the near-by-stores endpoint (digikala_nearby.py). Drives the
+    # express Didar column + note for Digikala (client request 2026-12).
+    is_three_hour: bool = False
 
 
 class MarketplaceAdapter(ABC):

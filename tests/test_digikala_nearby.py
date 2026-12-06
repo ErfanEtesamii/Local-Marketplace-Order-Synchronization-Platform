@@ -75,6 +75,7 @@ def test_new_row_after_cold_start_is_returned_once_as_express(adapter):
     orders = adapter.fetch_new_nearby_orders()
     assert [o.source_order_id for o in orders] == ["3"]
     assert orders[0].shipping_method == "EXPRESS"
+    assert orders[0].is_three_hour is True
     assert adapter.fetch_new_nearby_orders() == []
 
 

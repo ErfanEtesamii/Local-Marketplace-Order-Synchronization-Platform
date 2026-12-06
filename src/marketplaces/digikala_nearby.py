@@ -199,7 +199,7 @@ class NearbyStoresMixin:
             if key in row:
                 row[key] = _clean(row.get(key))
         order = self._normalize_sbs_row(row, promotion_map=self._build_promotion_map(row))
-        return replace(order, shipping_method="EXPRESS")
+        return replace(order, shipping_method="EXPRESS", is_three_hour=True)
 
     def fetch_new_nearby_orders(self) -> list[NormalizedOrder]:
         """New 3-hour orders for this account. Never raises."""
