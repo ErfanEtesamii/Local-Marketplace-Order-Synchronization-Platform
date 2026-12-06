@@ -299,3 +299,15 @@ def test_price_unit_rial_config_does_not_multiply():
     orders = adapter.fetch_new_orders(since=None)
 
     assert orders[0].total_price == 480000
+
+def test_probe_missing_classify():
+    from scripts.probe_basalam_missing import classify
+
+    parcels = [
+        {"id": 1, "order": {"id": 90, "paid_at": "2026-12-03T10:00:00"}, "created_at": "x", "status": {"title": "s"}},
+        {"id": 2, "order": {"id": 91}, "status": {}},
+        {"id": 3, "order": {"id": 92}, "status": {}},
+    ]
+    rows = classify(parcels, {"1"}, {"3"})
+    assert [(r["parcel_id"], r["order_id"], r["synced"], r["ignored"]) for r in rows] == [
+        ("1", "90", True, False), ("2", "91", False, False), ("3", "92", False, True)]
