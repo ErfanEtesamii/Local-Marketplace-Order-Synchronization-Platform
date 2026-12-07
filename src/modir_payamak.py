@@ -96,6 +96,7 @@ other's retry list.)
 from __future__ import annotations
 
 import os
+import re
 from typing import TYPE_CHECKING, Optional
 
 import httpx
@@ -120,6 +121,59 @@ _IPPANEL_API_BASE = "https://edge.ippanel.com/v1/api"
 # never parsed out of a free-text name field (Persian names can contain
 # almost anything, including digits/punctuation that would make a
 # packed "name|phone" var ambiguous to split).
+
+
+# ---------------------------------------------------------------------------
+# Compact express SMS (client request 2026-12): four short lines
+#     ⚡🔴 12-دیجی
+#     345678905
+#     قندان نقلی خاتم
+#     تهران
+# line 1: lightning (express) + platform dot (red=Digikala, green=SnappShop)
+#         + today's express sequence number for that platform + short name.
+# ---------------------------------------------------------------------------
+_SHORT_PLATFORM = {
+    "digikala": ("🔴", "دیجی"),
+    "digikala2": ("🔴", "دیجی"),
+    "basalam": ("", "باسلام"),
+    "snappshop": ("🟢", "اسنپ"),
+    "snappshop2": ("🟢", "اسنپ"),
+    "tapsishop": ("", "تپسی"),
+    "farazhonar": ("", "سایت"),
+}
+# ship-from city per source; override with EXPRESS_SMS_ORIGIN_<SOURCE>
+# (e.g. EXPRESS_SMS_ORIGIN_SNAPPSHOP2=اصفهان), default for the rest via
+# EXPRESS_SMS_ORIGIN (falls back to تهران).
+_DEFAULT_ORIGIN = {"snappshop2": "اصفهان"}
+_TITLE_MAX_CHARS = 40
+
+
+def _origin_city(source: str) -> str:
+    specific = os.getenv(f"EXPRESS_SMS_ORIGIN_{source.upper()}")
+    if specific and specific.strip():
+        return specific.strip()
+    if source in _DEFAULT_ORIGIN:
+        return _DEFAULT_ORIGIN[source]
+    return (os.getenv("EXPRESS_SMS_ORIGIN") or "").strip() or "تهران"
+
+
+def _short_title(order: "NormalizedOrder") -> str:
+    items = [i for i in (order.items or []) if (i.title or "").strip()]
+    if not items:
+        return "-"
+    first = re.split(r"\s*[|｜]\s*", items[0].title.strip())[0].strip()
+    if len(first) > _TITLE_MAX_CHARS:
+        first = first[:_TITLE_MAX_CHARS].rsplit(" ", 1)[0] or first[:_TITLE_MAX_CHARS]
+    if len(items) > 1:
+        first += f" +{len(items) - 1}"
+    return first
+
+
+def _plain_order_number(order: "NormalizedOrder") -> str:
+    raw = str(order.order_number or order.source_order_id or "")
+    digits = re.findall(r"\d+", raw)
+    return max(digits, key=len) if digits else raw
+
 
 
 class ModirPayamakError(Exception):
@@ -235,6 +289,12 @@ class ModirPayamakNotifier:
         # concern, never a reason to reconsider whether this order
         # should be notified about at all.
         repository.mark_express_alert_sent(order.source, order.source_order_id)
+        try:
+            # ONE daily counter shared by every marketplace
+            seq = repository.count_express_alerts_today()
+        except Exception:  # noqa: BLE001 - a counter problem must never block the alert
+            log.exception("modir_payamak: could not compute today's express sequence number")
+            seq = None
 
         if not self.is_configured():
             # No recipient list at all yet (or missing credentials) - can't
@@ -248,7 +308,7 @@ class ModirPayamakNotifier:
             )
             repository.record_sms_failure(
                 f"express_sms:{order.source}:{order.source_order_id}",
-                self._format_message("همکار", order),
+                self._format_message("همکار", order, seq),
                 "modir payamak not configured (is_configured() failed)",
             )
             return
@@ -258,7 +318,7 @@ class ModirPayamakNotifier:
         # deliveries/retry rows, not one batch send (see module
         # docstring's "EACH RECIPIENT GETS THEIR OWN TEXT").
         for phone, name in self._recipients:
-            message = self._format_message(name, order)
+            message = self._format_message(name, order, seq)
             ref_id = f"express_sms:{order.source}:{order.source_order_id}:{phone}"
             description = (
                 f"express alert SMS for {order.source} order "
@@ -317,25 +377,24 @@ class ModirPayamakNotifier:
     # ------------------------------------------------------------------
     # Message formatting
     # ------------------------------------------------------------------
-    def _format_message(self, name: str, order: "NormalizedOrder") -> str:
-        """Personalized alert text, addressed to this one recipient by
-        name. Platform name is looked up the same way Telegram's
-        per-order message does (`src.telegram._PLATFORM_DISPLAY`) so an
-        internal source key like "digikala" never leaks into a message
-        a non-technical recipient reads - falls back to the raw source
-        string for a platform not in that mapping, same as Telegram.
+    def _format_message(self, name: str, order: "NormalizedOrder", seq: int | None = None) -> str:
+        """Compact four-line express alert (the recipient `name` is no
+        longer used - every recipient gets the same short text):
 
-        order_number is optional on NormalizedOrder, so source_order_id
-        is the fallback identifier the warehouse can still look the
-        shipment up by - without an identifier at all, a personalized
-        "عزیز" greeting is friendlier but no more actionable than the
-        anonymous batch message it replaces."""
-        _, platform = _PLATFORM_DISPLAY.get(order.source, ("⚪", order.source))
-        identifier = order.order_number or order.source_order_id
-        return (
-            f"{name} عزیز سفارش اکسپرس جدید از پلتفرم {platform} ثبت شد - "
-            f"شماره سفارش {identifier} - لطفا پیگیری شود"
-        )
+            ⚡🔴 12-دیجی
+            345678905
+            قندان نقلی خاتم
+            تهران
+        """
+        dot, short = _SHORT_PLATFORM.get(order.source, ("", order.source))
+        head = f"⚡{dot} " if dot else "⚡ "
+        head += f"{seq}-{short}" if seq is not None else short
+        return "\n".join([
+            head,
+            _plain_order_number(order),
+            _short_title(order),
+            _origin_city(order.source),
+        ])
 
     # ------------------------------------------------------------------
     # Retry queue for failed sends (mirrors TelegramNotifier._deliver)

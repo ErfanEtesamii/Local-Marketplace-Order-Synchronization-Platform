@@ -525,6 +525,30 @@ class Repository:
             ).fetchone()
         return row is not None
 
+    def count_express_alerts_today(self, platforms: tuple[str, ...] | None = None) -> int:
+        """How many express alerts have been committed today (Tehran
+        calendar day, UTC+03:30) for the given platform keys (None = ALL platforms), INCLUDING
+        the one just marked. Drives the daily sequence number at the
+        start of the express SMS ("12-دیجی")."""
+        from datetime import timedelta
+
+        tehran = timezone(timedelta(hours=3, minutes=30))
+        start_local = datetime.now(tehran).replace(hour=0, minute=0, second=0, microsecond=0)
+        start_utc = start_local.astimezone(timezone.utc).isoformat()
+        with self._connect() as conn:
+            if platforms is None:
+                row = conn.execute(
+                    "SELECT COUNT(*) FROM express_alerts_sent WHERE sent_at >= ?",
+                    (start_utc,),
+                ).fetchone()
+            else:
+                marks = ",".join("?" for _ in platforms)
+                row = conn.execute(
+                    f"SELECT COUNT(*) FROM express_alerts_sent WHERE platform IN ({marks}) AND sent_at >= ?",
+                    (*platforms, start_utc),
+                ).fetchone()
+        return int(row[0]) if row else 0
+
     def mark_express_alert_sent(self, platform: str, source_order_id: str) -> None:
         """Record that this order's express alert has been committed.
 

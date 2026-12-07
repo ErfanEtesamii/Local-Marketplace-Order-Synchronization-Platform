@@ -338,40 +338,66 @@ def test_close_releases_the_client(monkeypatch):
 # Message text
 # ---------------------------------------------------------------------
 
-def test_format_message_addresses_the_recipient_by_name(monkeypatch):
+def test_format_message_is_four_compact_lines(monkeypatch):
     notifier = ModirPayamakNotifier()
-    text = notifier._format_message("علی", _order())
+    text = notifier._format_message("علی", _order(source="digikala", order_number="345678905"), 12)
 
-    assert text.startswith("علی عزیز")
+    assert text.split("\n") == ["⚡🔴 12-دیجی", "345678905", "Test Product", "تهران"]
+    assert "علی" not in text
 
 
-def test_format_message_names_the_platform_in_farsi_and_the_order_number(monkeypatch):
-    """basalam's internal source key must never leak into a message a
-    non-technical warehouse recipient reads - the Farsi display name
-    from src.telegram._PLATFORM_DISPLAY is used instead."""
+def test_format_message_platform_marks(monkeypatch):
     notifier = ModirPayamakNotifier()
-    text = notifier._format_message("علی", _order(source="basalam", order_number="98765"))
+    assert notifier._format_message("x", _order(source="snappshop"), 3).startswith("⚡🟢 3-اسنپ")
+    assert notifier._format_message("x", _order(source="basalam"), 1).startswith("⚡ 1-باسلام")
+    assert notifier._format_message("x", _order(source="tapsishop"), 2).startswith("⚡ 2-تپسی")
+    assert notifier._format_message("x", _order(source="farazhonar"), 4).startswith("⚡ 4-سایت")
+    assert "basalam" not in notifier._format_message("x", _order(source="basalam"), 1)
 
-    assert "سفارش اکسپرس" in text
-    assert "باسلام" in text
-    assert "basalam" not in text
-    assert "98765" in text
 
-
-def test_format_message_falls_back_to_the_raw_source_for_an_unmapped_platform(monkeypatch):
+def test_format_message_unmapped_platform_and_missing_seq(monkeypatch):
     notifier = ModirPayamakNotifier()
-    text = notifier._format_message("علی", _order(source="an_unmapped_platform"))
+    assert "an_unmapped_platform" in notifier._format_message("x", _order(source="an_unmapped_platform"), 1)
+    assert notifier._format_message("x", _order(), None).split("\n")[0] == "⚡🔴 دیجی"
 
-    assert "an_unmapped_platform" in text
 
-
-def test_format_message_falls_back_to_source_order_id(monkeypatch):
-    """order_number is optional on NormalizedOrder; the warehouse still
-    needs an identifier they can look the shipment up by."""
+def test_format_message_falls_back_to_source_order_id_and_keeps_digits_only(monkeypatch):
     notifier = ModirPayamakNotifier()
-    text = notifier._format_message("علی", _order(order_id="777", order_number=None))
+    assert notifier._format_message("x", _order(order_id="777", order_number=None), 1).split("\n")[1] == "777"
+    assert notifier._format_message("x", _order(order_number="DK-123456"), 1).split("\n")[1] == "123456"
 
-    assert "777" in text
+
+def test_format_message_short_title_and_extra_items(monkeypatch):
+    from src.marketplaces.base import OrderItem
+    from dataclasses import replace
+
+    o = _order()
+    items = [
+        OrderItem(sku="a", title="قندان نقلی خاتم | چند رنگ | گارانتی اصالت", quantity=1,
+                  unit_price=Decimal("1"), final_price=Decimal("1")),
+        OrderItem(sku="b", title="دوم", quantity=1, unit_price=Decimal("1"), final_price=Decimal("1")),
+    ]
+    text = ModirPayamakNotifier()._format_message("x", replace(o, items=items), 1)
+    assert text.split("\n")[2] == "قندان نقلی خاتم +1"
+
+
+def test_format_message_origin_city_per_source_and_env(monkeypatch):
+    notifier = ModirPayamakNotifier()
+    assert notifier._format_message("x", _order(source="snappshop"), 1).split("\n")[3] == "تهران"
+    assert notifier._format_message("x", _order(source="snappshop2"), 1).split("\n")[3] == "اصفهان"
+    monkeypatch.setenv("EXPRESS_SMS_ORIGIN_SNAPPSHOP", "اصفهان")
+    assert notifier._format_message("x", _order(source="snappshop"), 1).split("\n")[3] == "اصفهان"
+
+
+def test_count_express_alerts_today_counts_group(tmp_path):
+    from src.db.repository import Repository
+
+    repo = Repository(db_path=str(tmp_path / "t.db"))
+    repo.mark_express_alert_sent("digikala", "1")
+    repo.mark_express_alert_sent("digikala2", "2")
+    repo.mark_express_alert_sent("snappshop", "3")
+    assert repo.count_express_alerts_today(("digikala", "digikala2")) == 2
+    assert repo.count_express_alerts_today(("snappshop", "snappshop2")) == 1
 
 
 # ---------------------------------------------------------------------
@@ -607,7 +633,7 @@ def test_notify_if_express_sends_one_personalized_sms_per_recipient(monkeypatch,
     bodies = [json.loads(call.request.content) for call in route.calls]
     for body, (phone, name) in zip(bodies, _RECIPIENTS):
         assert body["params"]["recipients"] == [phone]
-        assert body["message"] == notifier._format_message(name, order)
+        assert body["message"] == notifier._format_message(name, order, 1)
     # Sent cleanly, so nothing should be sitting in the retry queue.
     assert repo.get_pending_sms_failures() == []
 
@@ -630,7 +656,7 @@ def test_notify_if_express_sends_one_personalized_sms_per_recipient_with_six_rec
     bodies = [json.loads(call.request.content) for call in route.calls]
     for body, (phone, name) in zip(bodies, _SIX_RECIPIENTS):
         assert body["params"]["recipients"] == [phone]
-        assert body["message"] == notifier._format_message(name, order)
+        assert body["message"] == notifier._format_message(name, order, 1)
     # Sent cleanly, so nothing should be sitting in the retry queue.
     assert repo.get_pending_sms_failures() == []
 
@@ -776,7 +802,7 @@ def test_api_error_queues_a_failure_per_recipient_instead_of_raising(monkeypatch
     for phone, name in _RECIPIENTS:
         ref_id = _ref_id(order, phone)
         assert ref_id in pending_by_ref
-        assert pending_by_ref[ref_id].message_text == notifier._format_message(name, order)
+        assert pending_by_ref[ref_id].message_text == notifier._format_message(name, order, 1)
         assert "invalid token" in pending_by_ref[ref_id].error_message
 
 
@@ -833,7 +859,7 @@ def test_unconfigured_notifier_queues_one_generic_message_without_any_http_call(
     pending = repo.get_pending_sms_failures()
     assert len(pending) == 1
     assert pending[0].ref_id == _unconfigured_ref_id(order)
-    assert pending[0].message_text == notifier._format_message("همکار", order)
+    assert pending[0].message_text == notifier._format_message("همکار", order, 1)
     assert "not configured" in pending[0].error_message
     assert len(respx.calls) == 0
 
@@ -862,7 +888,7 @@ def test_retry_sends_each_queued_message_and_clears_them(monkeypatch, repo):
     retried_messages = {
         json.loads(call.request.content)["message"] for call in route.calls[-len(_RECIPIENTS):]
     }
-    expected_messages = {notifier._format_message(name, order) for _, name in _RECIPIENTS}
+    expected_messages = {notifier._format_message(name, order, 1) for _, name in _RECIPIENTS}
     assert retried_messages == expected_messages
 
 
@@ -1151,7 +1177,7 @@ def test_notify_if_express_includes_seventh_recipient(monkeypatch, repo):
     assert route.call_count == 7
     body = json.loads(route.calls[-1].request.content)
     assert body["params"]["recipients"] == [recipients[-1][0]]
-    assert body["message"] == notifier._format_message(recipients[-1][1], order)
+    assert body["message"] == notifier._format_message(recipients[-1][1], order, 1)
 
 
 def test_is_configured_collects_seventh_recipient(monkeypatch):
@@ -1180,3 +1206,11 @@ def test_any_number_of_recipient_slots_is_read_in_numeric_order(monkeypatch):
     assert [p for p, _ in notifier._recipients] == ["0911", "0912", "0918", "0919", "0920"]
     assert dict(notifier._recipients)["0918"] == "نفر هشتم"
     assert dict(notifier._recipients)["0911"] == "همکار"          # blank name -> default
+
+
+def test_count_express_alerts_today_all_platforms(tmp_path):
+    repo = Repository(str(tmp_path / "t.db"))
+    repo.mark_express_alert_sent("digikala", "1")
+    repo.mark_express_alert_sent("snappshop2", "2")
+    repo.mark_express_alert_sent("basalam", "3")
+    assert repo.count_express_alerts_today() == 3
