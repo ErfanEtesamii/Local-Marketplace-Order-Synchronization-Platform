@@ -147,8 +147,11 @@ def test_button_only_for_the_two_operators(world):
     panel = [b["text"] for row in ctl.panel_keyboard()["keyboard"] for b in row]
     assert panel == [BUTTON_SMS1, BUTTON_SMS2, BUTTON_BACK]
     sms1 = [b["text"] for row in ctl.sms1_keyboard()["keyboard"] for b in row]
-    assert sms1 == [BUTTON_TEXT, BUTTON_NAMES, BUTTON_EDIT, BUTTON_DEMO1, BUTTON_STATUS, BUTTON_RETRY, BUTTON_TEST,
+    assert sms1 == [BUTTON_TEXT, BUTTON_NAMES, BUTTON_EDIT, BUTTON_STATUS, BUTTON_RETRY, BUTTON_DEMO1, BUTTON_TEST,
                     BUTTON_CLEAR, BUTTON_BACK_PANEL]
+    # compact layout: three buttons per row everywhere in the panel
+    for kb in (ctl.panel_keyboard(), ctl.sms1_keyboard(), ctl.sms2_keyboard()):
+        assert all(len(row) == 3 for row in kb["keyboard"])
     sms2 = [b["text"] for row in ctl.sms2_keyboard()["keyboard"] for b in row]
     assert sms2 == [BUTTON_SEND2, BUTTON_DEMO2, BUTTON_BACK_PANEL]
 

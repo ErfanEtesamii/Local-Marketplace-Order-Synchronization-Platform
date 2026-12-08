@@ -144,7 +144,7 @@ def test_inline_buttons_from_a_stranger_are_swallowed(setup):
 
 @respx.mock
 def test_preview_status_and_retry_buttons_through_the_real_bot(setup, monkeypatch):
-    from src.sms_batch import BUTTON_RETRY, BUTTON_STATUS
+    from src.sms_batch import BUTTON_EDIT, BUTTON_NAMES, BUTTON_RETRY, BUTTON_STATUS
     repo, tg, bot, sms, ctl = setup
     monkeypatch.setenv("CUSTOMER_SMS_CONFIRM", "true")
     monkeypatch.setenv("CUSTOMER_SMS_ROUTE_MODE", "cloud")
@@ -175,7 +175,7 @@ def test_preview_status_and_retry_buttons_through_the_real_bot(setup, monkeypatc
     bot.updates = [_msg(22, BOSS, BUTTON_SMS1)]
     tg.poll_updates(repo, ["digikala"])
     sms1 = [b["reply_markup"] for b in bot.sent_to(BOSS) if "keyboard" in b["reply_markup"]][-1]
-    assert _buttons(sms1)[:5] == [BUTTON_TEXT, "✅ تأیید اسم‌ها", "✏️ بررسی و ویرایش گیرنده‌ها", "🎬 دموی پیامک اول", BUTTON_STATUS]
+    assert _buttons(sms1)[:5] == [BUTTON_TEXT, BUTTON_NAMES, BUTTON_EDIT, BUTTON_STATUS, BUTTON_RETRY]
     bot.updates = [_msg(23, BOSS, BUTTON_PANEL)]
     tg.poll_updates(repo, ["digikala"])
     bot.updates = [_msg(21, BOSS, BUTTON_BACK)]
