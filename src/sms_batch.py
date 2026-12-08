@@ -57,27 +57,27 @@ log = get_logger(__name__)
 
 BUTTON_SMS1 = "1️⃣ پیامک اول"
 BUTTON_SMS2 = "2️⃣ پیامک دوم"
-BUTTON_SEND2 = "📨 ارسال ۲"
-BUTTON_NAMES = "✅ اسم‌ها"
-BUTTON_DEMO1 = "🎬 دمو ۱"
-BUTTON_DEMO2 = "🎬 دمو ۲"
+BUTTON_SEND2 = "📨 ارسال پیامک دوم"
+BUTTON_NAMES = "✅ تأیید اسم‌ها"
+BUTTON_DEMO1 = "🎬 دموی پیامک اول"
+BUTTON_DEMO2 = "🎬 دموی پیامک دوم"
 BUTTON_BACK_PANEL = "🔙 پنل پیامکی"
-BUTTON_TEXT = "📨 ارسال ۱"
+BUTTON_TEXT = "📨 ارسال پیامک اول"
 BUTTON_PANEL = "📱 پنل پیامکی"
-BUTTON_TEST = "🧪 تست"
-BUTTON_CLEAR = "🗑 خالی‌کردن صف"
-BUTTON_EDIT = "✏️ ویرایش"
-BUTTON_BACK = "🔙 منوی اصلی"
-BUTTON_STATUS = "📊 وضعیت صف"
-BUTTON_RETRY = "🔁 ارسال مجدد"
-# Old (long) labels: operators' Telegram may still show the previous keyboard
-# until it is refreshed, so presses of these are mapped to the new buttons.
+BUTTON_TEST = "🧪 ارسال تست"
+BUTTON_CLEAR = "🗑 خالی کردن صف"
+BUTTON_EDIT = "✏️ بررسی و ویرایش گیرنده‌ها"
+BUTTON_BACK = "🔙 بازگشت به منوی اصلی"
+BUTTON_STATUS = "📊 وضعیت صف پیامک"
+BUTTON_RETRY = "🔁 ارسال مجدد تأییدنشده‌ها"
+# Labels used by earlier versions of the keyboard: an operator's Telegram may
+# still show one until it is refreshed, so presses are mapped to the new ones.
 _LEGACY_BUTTONS = {
-    "✅ تأیید اسم‌ها": BUTTON_NAMES, "🎬 دموی پیامک اول": BUTTON_DEMO1,
-    "🎬 دموی پیامک دوم": BUTTON_DEMO2, "🔙 بازگشت به پنل پیامکی": BUTTON_BACK_PANEL,
-    "📨 ارسال پیامک اول": BUTTON_TEXT, "🧪 ارسال تست": BUTTON_TEST,
-    "✏️ بررسی و ویرایش گیرنده‌ها": BUTTON_EDIT, "🔙 بازگشت به منوی اصلی": BUTTON_BACK,
-    "📊 وضعیت صف پیامک": BUTTON_STATUS, "🔁 ارسال مجدد تأییدنشده‌ها": BUTTON_RETRY,
+    "📨 ارسال ۱": BUTTON_TEXT, "📨 ارسال ۲": BUTTON_SEND2, "✅ اسم‌ها": BUTTON_NAMES, "✏️ ویرایش": BUTTON_EDIT,
+    "🎬 دمو ۱": BUTTON_DEMO1, "🎬 دمو ۲": BUTTON_DEMO2, "🧪 تست": BUTTON_TEST, "🗑 خالی‌کردن صف": BUTTON_CLEAR,
+    "📊 وضعیت صف": BUTTON_STATUS, "🔁 ارسال مجدد": BUTTON_RETRY, "🔙 بازگشت به پنل پیامکی": BUTTON_BACK_PANEL,
+    "✏️ ویرایش گیرنده‌ها": BUTTON_EDIT, "🎬 دموی پیامک ۱": BUTTON_DEMO1, "🎬 دموی پیامک ۲": BUTTON_DEMO2,
+    "📨 ارسال پیامک ۱": BUTTON_TEXT, "📨 ارسال پیامک ۲": BUTTON_SEND2, "🔙 منوی اصلی": BUTTON_BACK,
 }
 CALLBACK_PREFIX = "sms:"
 
@@ -204,18 +204,22 @@ class SmsBatchController:
         پیامک دوم) + a way back to the main menu."""
         return {
             "keyboard": [
-                [{"text": BUTTON_SMS1}, {"text": BUTTON_SMS2}, {"text": BUTTON_BACK}],
+                [{"text": BUTTON_SMS1}, {"text": BUTTON_SMS2}],
+                [{"text": BUTTON_BACK}],
             ],
             "resize_keyboard": True,
         }
 
     @staticmethod
     def sms1_keyboard() -> dict:
-        """پیامک اول (order registered): send, name approval, review, queue tools."""
+        """پیامک اول (order registered): long labels two per row, short ones
+        three per row (client request 2026-12-08)."""
         return {
             "keyboard": [
-                [{"text": BUTTON_TEXT}, {"text": BUTTON_NAMES}, {"text": BUTTON_EDIT}],
-                [{"text": BUTTON_STATUS}, {"text": BUTTON_RETRY}, {"text": BUTTON_DEMO1}],
+                [{"text": BUTTON_TEXT}],
+                [{"text": BUTTON_NAMES}, {"text": BUTTON_EDIT}],
+                [{"text": BUTTON_DEMO1}],
+                [{"text": BUTTON_STATUS}, {"text": BUTTON_RETRY}],
                 [{"text": BUTTON_TEST}, {"text": BUTTON_CLEAR}, {"text": BUTTON_BACK_PANEL}],
             ],
             "resize_keyboard": True,
@@ -226,7 +230,9 @@ class SmsBatchController:
         """پیامک دوم: only the (not yet active) send button for now."""
         return {
             "keyboard": [
-                [{"text": BUTTON_SEND2}, {"text": BUTTON_DEMO2}, {"text": BUTTON_BACK_PANEL}],
+                [{"text": BUTTON_SEND2}],
+                [{"text": BUTTON_DEMO2}],
+                [{"text": BUTTON_BACK_PANEL}],
             ],
             "resize_keyboard": True,
         }
