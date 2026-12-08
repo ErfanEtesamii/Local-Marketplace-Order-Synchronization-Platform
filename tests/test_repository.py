@@ -273,4 +273,4 @@ def test_marking_a_snappshop_note_twice_is_a_harmless_no_op(repo):
             ("snappshop", "847837753"),
         ).fetchall()
 
-    assert rows == [("snappshop", "847837753")]
+    assert rows == [("snappshop", "847837753")]

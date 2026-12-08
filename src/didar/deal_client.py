@@ -1791,4 +1791,4 @@ def _extract_deal_id(payload: dict) -> str:
         f"didar: could not find Deal Id in response - shape is unconfirmed, "
         f"update _extract_deal_id() once a real payload has been inspected. "
         f"Raw response: {payload!r}"
-    )
+    )

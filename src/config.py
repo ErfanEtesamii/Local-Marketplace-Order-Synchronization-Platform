@@ -572,4 +572,4 @@ class Settings:
     modir_payamak: ModirPayamakConfig = field(default_factory=ModirPayamakConfig)
 
 
-settings = Settings()
+settings = Settings()

@@ -307,4 +307,4 @@ def test_no_deals_currently_in_stage_records_nothing_and_makes_no_label_request(
     assert handled == 0
     assert labels_route.call_count == 0
     since = datetime.now(timezone.utc) - timedelta(minutes=1)
-    assert repo.get_new_stage_deals(since) == []
+    assert repo.get_new_stage_deals(since) == []

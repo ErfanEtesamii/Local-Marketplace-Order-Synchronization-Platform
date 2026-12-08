@@ -379,6 +379,23 @@ class CustomerSmsNotifier:
     # ------------------------------------------------------------------
     # Sending
     # ------------------------------------------------------------------
+    @staticmethod
+    def name_review_grace() -> timedelta:
+        """How long after a message's due time public relations may still
+        approve a transliterated name (CUSTOMER_SMS_NAME_REVIEW_GRACE_MINUTES,
+        default 120). After that the message goes out with the generic
+        greeting instead of waiting forever."""
+        return timedelta(minutes=max(0, _env_int("CUSTOMER_SMS_NAME_REVIEW_GRACE_MINUTES", 120)))
+
+    def release_expired_names(self, repository: "Repository", now: datetime | None = None) -> int:
+        try:
+            return repository.expire_review_customer_sms(
+                now or datetime.now(timezone.utc), self.name_review_grace()
+            )
+        except Exception:
+            log.exception("customer_sms: could not release expired name reviews")
+            return 0
+
     def process_due(
         self,
         repository: "Repository",
@@ -396,6 +413,7 @@ class CustomerSmsNotifier:
         try:
             if not self.is_enabled():
                 return
+            self.release_expired_names(repository, now)
             now = now or datetime.now(timezone.utc)
             self._alert_if_overdue(repository, alert, now)
             # First settle what the phone did with earlier sends: failures

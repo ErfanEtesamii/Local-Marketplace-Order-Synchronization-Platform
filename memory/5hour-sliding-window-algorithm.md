@@ -71,4 +71,4 @@ The two-layer approach provides both performance (file-based dedup) and reliabil
 - Reliability: SQLite handles failures, retries, and Didar deal mapping
 - Safety: Client-side window drop protects against misbehaving adapters
 
-This solves the original issue where Digikala's adapter was returning the entire account history despite date parameters, causing old orders to be synced to Didar.
+This solves the original issue where Digikala's adapter was returning the entire account history despite date parameters, causing old orders to be synced to Didar.

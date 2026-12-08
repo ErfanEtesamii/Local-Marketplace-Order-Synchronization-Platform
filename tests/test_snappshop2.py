@@ -332,4 +332,4 @@ def test_discover_vendor_id_helper():
         return_value=httpx.Response(200, json={"data": [{"id": "v-42"}]})
     )
     adapter = SnappShop2Adapter(config=_CFG)
-    assert adapter.discover_vendor_id() == "v-42"
+    assert adapter.discover_vendor_id() == "v-42"

@@ -31,4 +31,4 @@ def test_permission_error_during_rollover_is_handled_gracefully(tmp_path, capsys
     captured = capsys.readouterr()
     assert "log rotation skipped" in captured.err
 
-    handler.close()
+    handler.close()

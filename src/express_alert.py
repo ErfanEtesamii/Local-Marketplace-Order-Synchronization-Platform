@@ -98,4 +98,4 @@ def is_express_order(order: NormalizedOrder) -> bool:
     method = _normalize_fa(_fold_digits(str(raw_method)))
     if not method:
         return False
-    return any(keyword in method for keyword in EXPRESS_KEYWORDS) 
+    return any(keyword in method for keyword in EXPRESS_KEYWORDS) 

@@ -460,4 +460,4 @@ def test_coupon_discount_is_exposed_as_gap_between_unit_price_and_final_price():
     )
     item = FarazHonarAdapter(config=_CFG).fetch_new_orders(since=None)[0].items[0]
     assert item.unit_price == 1_500_000   # 150000 toman x 10
-    assert item.final_price == 2_700_000  # line total after discount
+    assert item.final_price == 2_700_000  # line total after discount

@@ -516,4 +516,4 @@ Also listed in `README.md`; repeated here with more context:
 | Digikala `refresh_token` needs yearly manual renewal | `digikala.py` | Requires the private-key bootstrap process, off-server |
 | Duplicate-mobile-number Contacts aren't auto-resolved | `contact_client.py` / Didar | Such orders land in `sync_failures` for manual handling |
 | FBD has no server-side time filter or ID cursor | `digikala_warehouse.py` | "New" rests on a locally persisted created-at floor plus the dedupe table; deleting `data/sync.db` re-arms the floor (syncs nothing) rather than replaying history |
-| No webhook support | adapters generally | Sync latency bounded by `POLL_INTERVAL_SECONDS`, not instant |
+| No webhook support | adapters generally | Sync latency bounded by `POLL_INTERVAL_SECONDS`, not instant |

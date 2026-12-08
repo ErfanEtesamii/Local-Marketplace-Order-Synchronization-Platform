@@ -494,4 +494,4 @@ def _extract_contact_result(payload: dict) -> ContactResult:
         f"didar: could not find Contact Id in response - shape is unconfirmed, "
         f"update _extract_contact_result() once a real payload has been inspected. "
         f"Raw response: {payload!r}"
-    )
+    )

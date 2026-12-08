@@ -406,4 +406,4 @@ def _parse_date_or_none(value: str | None) -> datetime | None:
             parsed = parsed.replace(tzinfo=timezone.utc)
         return parsed
     except ValueError:
-        return None
+        return None

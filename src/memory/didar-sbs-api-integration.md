@@ -47,4 +47,4 @@ metadata:
 
 **Fallback:** ✅ IMPLEMENTED - If SBS API fails or returns error, uses "مشتری دیجی‌کالا ({shipment_id})" as customer_full_name and mobile remains empty/None.
 
-**Important:** ✅ CONFIRMED - Core order-fetching algorithm, 5-hour sliding window logic, and client-side deduplication mechanism were NOT modified, removed, or refactored as required.
+**Important:** ✅ CONFIRMED - Core order-fetching algorithm, 5-hour sliding window logic, and client-side deduplication mechanism were NOT modified, removed, or refactored as required.

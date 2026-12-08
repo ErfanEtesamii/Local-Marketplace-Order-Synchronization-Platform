@@ -199,4 +199,4 @@ def test_lost_deals_are_excluded_but_pending_and_won_are_counted():
 
     report = DidarDealClient(config=_CFG).get_channel_report(_SINCE, _UNTIL)
 
-    assert (report.total.count, report.total.total) == (3, Decimal("3700"))
+    assert (report.total.count, report.total.total) == (3, Decimal("3700"))

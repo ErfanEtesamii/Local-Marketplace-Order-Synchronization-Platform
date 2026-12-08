@@ -215,4 +215,4 @@ def _customer_code_for(order: NormalizedOrder) -> str:
     """
     if order.customer_mobile:
         return order.customer_mobile
-    return f"{order.source}-{order.source_order_id}"
+    return f"{order.source}-{order.source_order_id}"

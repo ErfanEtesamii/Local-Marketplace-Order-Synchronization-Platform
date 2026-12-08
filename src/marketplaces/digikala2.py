@@ -1332,4 +1332,4 @@ def _parse_jalali_date(value: str | None) -> datetime:
         local_midnight = datetime.combine(gregorian_date, datetime.min.time(), tzinfo=_IRAN_TZ)
         return local_midnight.astimezone(timezone.utc)
     except (ValueError, TypeError):
-        return datetime.now(timezone.utc)
+        return datetime.now(timezone.utc)

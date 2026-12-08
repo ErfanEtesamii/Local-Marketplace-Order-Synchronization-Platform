@@ -630,4 +630,4 @@ def test_a_failed_deal_create_propagates_so_the_item_is_not_marked_synced():
     else:
         raise AssertionError("a failed deal create must not be swallowed")
 
-    assert activities.calls == []
+    assert activities.calls == []

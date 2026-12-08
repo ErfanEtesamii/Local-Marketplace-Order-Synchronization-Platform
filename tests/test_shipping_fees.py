@@ -56,4 +56,4 @@ def test_shipping_fee_rial_is_always_none():
 
 def test_format_toman_uses_ascii_digits_and_comma():
     assert format_toman(Decimal("239000")) == "239,000"
-    assert format_toman(Decimal("12500")) == "12,500"
+    assert format_toman(Decimal("12500")) == "12,500"

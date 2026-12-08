@@ -300,4 +300,4 @@ def test_poll_updates_noops_when_not_configured(repo, monkeypatch):
     # Must not raise even with no client at all.
     notifier.poll_updates(repo, ["digikala"])
 
-    assert repo.get_report_marker("telegram_update_offset") is None
+    assert repo.get_report_marker("telegram_update_offset") is None

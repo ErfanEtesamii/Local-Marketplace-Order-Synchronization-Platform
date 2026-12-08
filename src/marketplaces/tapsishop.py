@@ -281,4 +281,4 @@ def _group_identical_units(units: list[OrderItem]) -> list[OrderItem]:
             final_price=existing.final_price + unit.final_price,
             product_image_url=existing.product_image_url or unit.product_image_url,
         )
-    return list(grouped.values())
+    return list(grouped.values())

@@ -355,4 +355,4 @@ def test_golden_shahrivar_total_is_162_deals_and_8854529400():
     assert report.total.total == sum((s.total for _, s in report.channels), Decimal("0")) + report.other.total
     text = format_channel_report(PERIOD_TITLES["month"], "📅 شهریور ۱۴۰۵", report, _fmt)
     assert "└─ 162 معامله" in text
-    assert "└─ 8,854,529,400 ریال" in text
+    assert "└─ 8,854,529,400 ریال" in text

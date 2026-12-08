@@ -1198,3 +1198,51 @@ def test_demo_refuses_in_dry_run(repo, world, monkeypatch):
     monkeypatch.setenv("CUSTOMER_SMS_DRY_RUN", "true")
     assert ctl.handle_message(BOSS, "09121234567", repo)
     assert "DRY_RUN" in tg.to(BOSS)[-1]
+
+
+# ------------------------------------------------------------------ name review deadline
+def test_unapproved_name_is_released_with_the_generic_greeting_after_the_deadline(repo, world, monkeypatch):
+    tg, sms, ctl, _ = world
+    monkeypatch.setenv("CUSTOMER_SMS_NAME_REVIEW_GRACE_MINUTES", "120")
+    _enqueue_latin(sms, repo, "7")
+    assert repo.count_review_customer_sms() == 1
+    now = datetime.now(timezone.utc)
+    assert sms.release_expired_names(repo, now + timedelta(minutes=119)) == 0     # still inside the window
+    assert repo.count_review_customer_sms() == 1
+    assert sms.release_expired_names(repo, now + timedelta(minutes=121)) == 1     # deadline passed
+    assert repo.count_review_customer_sms() == 0
+    row = repo.list_pending_customer_sms_recipients(0, 5)[0]
+    assert row[4] is None and row[5] is None                                      # name cleared -> «دوست جان»
+    assert repo.claim_pending_customer_sms("b1") == 1                             # now part of the batch
+
+
+def test_deadline_counts_from_whichever_is_later_due_time_or_entering_review(repo, world, monkeypatch):
+    tg, sms, ctl, _ = world
+    monkeypatch.setenv("CUSTOMER_SMS_NAME_REVIEW_GRACE_MINUTES", "60")
+    _enqueue_latin(sms, repo, "7", minutes=1)      # due time is weeks in the past (T0 in November)
+    assert sms.release_expired_names(repo, datetime.now(timezone.utc) + timedelta(minutes=5)) == 0
+
+
+def test_tick_releases_expired_names_and_tells_the_operators(repo, world, monkeypatch):
+    tg, sms, ctl, _ = world
+    monkeypatch.setenv("CUSTOMER_SMS_NAME_REVIEW_GRACE_MINUTES", "0")
+    _enqueue_latin(sms, repo, "7")
+    ctl.tick(repo, datetime.now(timezone.utc) + timedelta(minutes=1))
+    assert repo.count_review_customer_sms() == 0
+    assert any("مهلت تأیید اسم" in t for t in tg.to(BOSS)) and any("دوست جان" in t for t in tg.to(PR))
+
+
+@respx.mock
+def test_released_message_is_sent_as_dost_jan(repo, world, monkeypatch):
+    tg, sms, ctl, _ = world
+    monkeypatch.setenv("CUSTOMER_SMS_ROUTE_MODE", "cloud")
+    monkeypatch.setenv("CUSTOMER_SMS_NAME_REVIEW_GRACE_MINUTES", "0")
+    cloud = respx.post(f"{CLOUD}/3rdparty/v1/messages").mock(
+        return_value=httpx.Response(202, json={"id": "c1", "state": "Pending"}))
+    respx.get(f"{CLOUD}/3rdparty/v1/messages/c1").mock(return_value=httpx.Response(200, json={"state": "Sent"}))
+    _enqueue_latin(sms, repo, "7")
+    assert ctl.handle_message(BOSS, BUTTON_TEXT, repo)          # release happens on the press
+    for i in range(0, 20):
+        ctl.tick(repo, datetime.now(timezone.utc) + timedelta(minutes=2, seconds=10 * i))
+    assert cloud.call_count == 1
+    assert json.loads(cloud.calls[0].request.content)["textMessage"]["text"].startswith("دوست جان،")

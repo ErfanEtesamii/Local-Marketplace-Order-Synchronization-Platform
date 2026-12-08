@@ -511,4 +511,4 @@ def _extract_activity_id(payload: dict) -> str:
         f"didar: could not find Activity Id in response - shape is unconfirmed, "
         f"update _extract_activity_id() once a real payload has been inspected. "
         f"Raw response: {payload!r}"
-    )
+    )

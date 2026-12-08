@@ -51,4 +51,4 @@ def test_the_flag_is_not_inherited_by_the_second_digikala_store(monkeypatch):
     not on DigikalaConfig - a per-store field would be silently picked
     up by the second store's own config too."""
     monkeypatch.setenv("DIGIKALA_WAREHOUSE_ENABLED", "true")
-    assert not hasattr(DigikalaConfig(), "warehouse_enabled")
+    assert not hasattr(DigikalaConfig(), "warehouse_enabled")

@@ -194,7 +194,8 @@ def test_button_from_unconfigured_chat_is_ignored():
     get_client.assert_not_called()
 
 
-def test_other_admins_are_told_who_pulled_the_report():
+def test_other_admins_are_told_who_pulled_the_report(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_OWNER_CHAT_IDS", "")  # owner silencing off here
     n = _notifier()
     n._chat_ids = [CHAT, 42]
     with patch.object(n, "_send_plain_message", return_value=1), \
@@ -205,6 +206,18 @@ def test_other_admins_are_told_who_pulled_the_report():
 
     assert [c[0][0] for c in post.call_args_list] == [42]
     assert "گزارش ۳۰ روز گذشته" in post.call_args_list[0][0][1]
+
+
+def test_owner_report_pull_is_not_announced_to_other_admins(monkeypatch):
+    monkeypatch.delenv("TELEGRAM_OWNER_CHAT_IDS", raising=False)
+    n = _notifier()
+    n._chat_ids = [CHAT, 42]
+    with patch.object(n, "_send_plain_message", return_value=1), \
+         patch.object(n, "_edit_message"), \
+         patch.object(n, "_post_message") as post, \
+         patch.object(n, "_get_didar_client", return_value=_FakeDidar()):
+        n._handle_report_message({"chat": {"id": CHAT}, "text": _REPORT_LAST_30D_BUTTON_TEXT})
+    assert post.call_count == 0
 
 
 # ---------------------------------------------------------------------

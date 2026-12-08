@@ -145,7 +145,7 @@ from __future__ import annotations
 import sqlite3
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from src.config import settings
@@ -360,7 +360,7 @@ class Repository:
             # customer_sms_queue.due_at (original due time, never moved by
             # retry backoff) was added right after the table itself; same
             # "duplicate column" tolerance as above for fresh/migrated DBs.
-            for column in ("due_at", "gateway_id", "gateway_route", "accepted_at", "batch_id", "first_name", "customer_name", "name_status", "name_original"):
+            for column in ("due_at", "gateway_id", "gateway_route", "accepted_at", "batch_id", "first_name", "customer_name", "name_status", "name_original", "name_review_at"):
                 try:
                     conn.execute(f"ALTER TABLE customer_sms_queue ADD COLUMN {column} TEXT")
                 except sqlite3.OperationalError:
@@ -784,13 +784,14 @@ class Repository:
                 """
                 INSERT OR IGNORE INTO customer_sms_queue
                     (platform, source_order_id, phone, send_after, status, due_at, first_name, customer_name,
-                     name_original, name_status)
-                VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)
+                     name_original, name_status, name_review_at)
+                VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)
                 """,
                 (platform, source_order_id, phone,
                  send_after.astimezone(timezone.utc).isoformat(),
                  send_after.astimezone(timezone.utc).isoformat(),
-                 first_name, customer_name, name_original, name_status),
+                 first_name, customer_name, name_original, name_status,
+                 datetime.now(timezone.utc).isoformat() if name_status == "review" else None),
             )
             return cur.rowcount > 0
 
@@ -859,6 +860,38 @@ class Repository:
                 (limit, offset),
             ).fetchall()
         return [tuple(r) for r in rows]
+
+    def expire_review_customer_sms(self, now: datetime, grace: timedelta) -> int:
+        """Rows whose name nobody approved in time stop waiting: they get the
+        generic greeting (first_name/customer_name cleared, status 'expired')
+        and become sendable like any other row. A row's deadline is
+        max(its due time, when it entered review) + `grace`, so an order that
+        is already past due when queued still gets the full review window.
+        Returns how many rows were released."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT rowid, COALESCE(due_at, send_after), name_review_at "
+                "FROM customer_sms_queue WHERE status = 'pending' AND name_status = 'review'"
+            ).fetchall()
+            ids = []
+            for rowid, due, entered in rows:
+                try:
+                    base = max(
+                        datetime.fromisoformat(due),
+                        datetime.fromisoformat(entered) if entered else datetime.fromisoformat(due),
+                    )
+                except (TypeError, ValueError):
+                    base = now - grace          # unparsable -> release
+                if base.tzinfo is None:
+                    base = base.replace(tzinfo=timezone.utc)
+                if now >= base + grace:
+                    ids.append(rowid)
+            for rowid in ids:
+                conn.execute(
+                    "UPDATE customer_sms_queue SET name_status = 'expired', first_name = NULL, "
+                    "customer_name = NULL WHERE rowid = ?", (rowid,),
+                )
+        return len(ids)
 
     def approve_customer_sms_name(self, rowid: int) -> bool:
         """Mark one row's name approved and remember it ("mohammad" ->

@@ -490,6 +490,7 @@ class SmsBatchController:
         if _settings.dry_run or os.getenv("CUSTOMER_SMS_DRY_RUN", "false").strip().lower() == "true":
             self._say(chat_id, "⚠️ حالت آزمایشی (DRY_RUN) روشن است؛ چیزی ارسال نمی‌شود.")
             return
+        self._release_names(repo)
         pending_all = repo.count_pending_customer_sms()
         if pending_all == 0:
             self._say(chat_id, "📭 صف خالی است؛ پیامکی برای ارسال نیست.")
@@ -774,6 +775,7 @@ class SmsBatchController:
     # Name approval (names we transliterated from Latin letters)
     # ------------------------------------------------------------------
     def _names_list(self, chat_id, repo: Repository, page: int) -> None:
+        self._release_names(repo)
         total = repo.count_review_customer_sms()
         if total == 0:
             self._say(chat_id, "✅ اسمی منتظر تأیید نیست.")
@@ -785,7 +787,8 @@ class SmsBatchController:
             f"✅ اسم‌های منتظر تأیید ({total} مورد) - صفحه {page + 1} از {pages}",
             "اسمی که مشتری با حروف انگلیسی نوشته و ما به فارسی برگردانده‌ایم. "
             "درست است؟ «✅» را بزنید؛ اشتباه است؟ «✏️» و اسم درست را بفرستید.",
-            "تا تأیید نشود، پیامک آن مشتری ارسال نمی‌شود. اسم تأییدشده برای دفعهٔ بعد یادآوری می‌شود.\n",
+            "اگر تا مهلت تعیین‌شده تأیید نشود، پیام با «دوست جان» ارسال می‌شود. "
+            "اسم تأییدشده برای دفعهٔ بعد یادآوری می‌شود.\n",
         ]
         buttons = []
         for i, (rowid, platform, order_id, _phone, name, first, original) in enumerate(rows, start=page * _NAMES_PAGE + 1):
@@ -1126,7 +1129,17 @@ class SmsBatchController:
         except Exception:
             log.exception("sms_batch: unexpected error in tick")
 
+    def _release_names(self, repo: Repository, now: datetime | None = None) -> int:
+        """Names nobody approved in time go out with the generic greeting."""
+        n = self._sms.release_expired_names(repo, now)
+        if n:
+            self._say_all(
+                f"⏱ مهلت تأیید اسم برای {n} پیام تمام شد؛ این پیام‌ها با «دوست جان» ارسال می‌شوند."
+            )
+        return n
+
     def _tick(self, repo: Repository, now: datetime) -> None:
+        self._release_names(repo, now)
         state = self._load(repo)
         if not state:
             return

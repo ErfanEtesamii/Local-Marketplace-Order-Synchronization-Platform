@@ -1172,4 +1172,4 @@ ALLOWED_STATUSES: dict[str, set[str]] = {
 # "completed" within the 5h is still a real order.)
 CUSTOMER_SMS_SKIP_STATUSES: dict[str, set[str]] = {
     "farazhonar": {"cancelled", "failed", "refunded", "trash"},
-}
+}

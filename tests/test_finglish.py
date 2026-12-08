@@ -47,3 +47,25 @@ def test_persianize_name_handles_mozaffari_via_lookup_table():
     # real spelling "مظفری". Must be in _COMMON_NAMES, not derived.
     assert persianize_name("Zahra Mozaffari") == "زهرا مظفری"
     assert persianize_name("zahra mozafari") == "زهرا مظفری"
+
+
+def test_compound_names_are_split_into_known_names():
+    assert persianize_name("mohammadreza") == "محمدرضا"
+    assert persianize_name("Amirhossein Karimi") == "امیرحسین کریمی"
+    assert persianize_name("alireza") == "علیرضا"
+
+
+def test_phonetic_fallback_keeps_long_a_and_drops_short_e_o():
+    assert persianize_name("Sanaz") == "ساناز"
+    assert persianize_name("Kiarash") == "کیاراش"
+    assert persianize_name("Shayan") == "شایان"
+    assert persianize_name("Delaram") == "دلارام"
+    # no stray ح / و / ه inside the word (the old output was e.g. "باحار")
+    assert "ح" not in persianize_name("Sahand")
+
+
+def test_many_common_names_from_the_extended_table():
+    for latin, fa in [("Ghazaleh", "غزاله"), ("Khadijeh", "خدیجه"), ("Taha", "طاها"),
+                      ("Soroush", "سروش"), ("Shahin", "شاهین"), ("Morteza", "مرتضی"),
+                      ("Bahar", "بهار"), ("Hosseinzadeh", "حسین‌زاده")]:
+        assert persianize_name(latin) == fa

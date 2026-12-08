@@ -408,4 +408,4 @@ class ProductCatalog:
                 "(code %s)",
                 platform_title, winner_title, winner_code, best[1], best[2],
             )
-        return best
+        return best

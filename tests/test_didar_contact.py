@@ -448,4 +448,4 @@ def test_get_locations_does_not_send_apikey_query_param():
 
     request = locations_route.calls[0].request
     assert "apikey" not in request.url.params
-    assert request.content in (b"", b"{}") or request.content is None
+    assert request.content in (b"", b"{}") or request.content is None

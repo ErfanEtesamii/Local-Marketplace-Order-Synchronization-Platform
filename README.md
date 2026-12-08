@@ -218,4 +218,4 @@ ActivityTypes).
 
 Incremental commits, [Conventional Commits](https://www.conventionalcommits.org/)
 style (`feat:`, `fix:`, `chore:`, `docs:`, `refactor:`), one logical
-change per commit.
+change per commit.

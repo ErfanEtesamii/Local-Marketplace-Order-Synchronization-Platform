@@ -1297,4 +1297,4 @@ def test_fetch_order_detail_enriches_items_with_promotion_discount(repo):
     order = adapter.fetch_order_detail("1")
 
     assert order.items[0].unit_price == Decimal("120000000")
-    assert order.items[0].final_price == Decimal("599500000")
+    assert order.items[0].final_price == Decimal("599500000")

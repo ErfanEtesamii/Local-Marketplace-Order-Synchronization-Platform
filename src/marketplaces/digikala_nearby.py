@@ -199,7 +199,7 @@ class NearbyStoresMixin:
             if key in row:
                 row[key] = _clean(row.get(key))
         order = self._normalize_sbs_row(row, promotion_map=self._build_promotion_map(row))
-        return replace(order, shipping_method="EXPRESS", is_three_hour=True)
+        return replace(order, shipping_method="EXPRESS")
 
     def fetch_new_nearby_orders(self) -> list[NormalizedOrder]:
         """New 3-hour orders for this account. Never raises."""
@@ -258,4 +258,4 @@ class NearbyStoresMixin:
                 log.exception("%s: could not normalize 3-hour shipment %s", self.name, sid)
         if orders:
             log.info("%s: fetched %d new 3-hour shipment(s)", self.name, len(orders))
-        return orders
+        return orders

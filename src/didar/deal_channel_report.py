@@ -272,4 +272,4 @@ def format_channel_report(
         "(بدون احتساب محصولات و هزینه ارسال).",
         "#گزارش",
     ])
-    return "\n".join(lines)
+    return "\n".join(lines)

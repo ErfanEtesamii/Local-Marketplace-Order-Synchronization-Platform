@@ -1982,4 +1982,4 @@ class TelegramNotifier:
     def _post_message(self, chat_id: Union[int, str], text: str) -> None:
         """sendMessage for one chat_id/chunk - see _request()."""
         assert self._client is not None  # only called after is_configured()
-        self._request(self._client, "sendMessage", chat_id=chat_id, text=text)
+        self._request(self._client, "sendMessage", chat_id=chat_id, text=text)

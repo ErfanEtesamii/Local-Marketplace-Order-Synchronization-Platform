@@ -482,4 +482,4 @@ class ModirPayamakNotifier:
                 f"{method} failed: {meta.get('message')!r} "
                 f"(code={meta.get('message_code')!r})"
             )
-        return payload
+        return payload

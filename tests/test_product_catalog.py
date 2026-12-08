@@ -340,4 +340,4 @@ def test_family_fallback_failure_degrades_to_containment_winner(tmp_path, monkey
     match = catalog.match(_TITLE_316)
     assert match is not None
     assert match.code == "1290013"
-    assert len(spy.messages("EXCEPTION")) == 1
+    assert len(spy.messages("EXCEPTION")) == 1

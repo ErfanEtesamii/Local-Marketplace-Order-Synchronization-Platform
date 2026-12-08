@@ -76,4 +76,4 @@ def test_invalid_price_unit_raises_immediately(monkeypatch):
     # it's ever allowed through - fail loudly at config load instead.
     monkeypatch.setenv("BASALAM_PRICE_UNIT", "dollars")
     with pytest.raises(ValueError):
-        BasalamConfig()
+        BasalamConfig()

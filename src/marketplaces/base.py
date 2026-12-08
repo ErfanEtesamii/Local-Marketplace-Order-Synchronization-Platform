@@ -185,4 +185,4 @@ class MarketplaceAdapter(ABC):
         in that case this can just look the order up from a cached list
         or re-fetch it. Others (Tapsi Shop) require a separate call.
         """
-        raise NotImplementedError
+        raise NotImplementedError

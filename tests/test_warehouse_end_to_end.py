@@ -252,4 +252,4 @@ def test_a_didar_failure_leaves_the_item_unsynced_and_the_next_poll_recovers(rep
     assert repo.is_warehouse_shipment_synced("digikala_warehouse", "55123") is False
 
     engine.run_once()
-    assert repo.is_warehouse_shipment_synced("digikala_warehouse", "55123") is True
+    assert repo.is_warehouse_shipment_synced("digikala_warehouse", "55123") is True

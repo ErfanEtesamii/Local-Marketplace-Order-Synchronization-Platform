@@ -72,4 +72,4 @@ def format_toman(amount: Decimal) -> str:
     "12,500". Matches the ASCII-digit/comma convention already used for
     Rial amounts elsewhere in this project (src/telegram.py's
     _format_rial, src/didar/deal_client.py's _format_rial)."""
-    return f"{int(round(float(amount))):,}"
+    return f"{int(round(float(amount))):,}"

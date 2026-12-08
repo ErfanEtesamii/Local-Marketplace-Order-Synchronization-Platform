@@ -56,4 +56,4 @@ def to_rial(amount: Decimal, unit: str) -> Decimal:
     where a typo would actually get caught."""
     if unit.strip().lower() == TOMAN:
         return amount * 10
-    return amount
+    return amount

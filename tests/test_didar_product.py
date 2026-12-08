@@ -271,4 +271,4 @@ def test_upsert_product_falls_back_to_default_when_nothing_matches():
     client.upsert_product(code="SKU-D", title="یک محصول کاملا نامرتبط")
 
     body = route.calls[0].request.content
-    assert b'"ProductCategoryId":"cat-default"' in body
+    assert b'"ProductCategoryId":"cat-default"' in body
