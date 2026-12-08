@@ -216,9 +216,8 @@ class SmsBatchController:
         three per row (client request 2026-12-08)."""
         return {
             "keyboard": [
-                [{"text": BUTTON_TEXT}],
+                [{"text": BUTTON_TEXT}, {"text": BUTTON_DEMO1}],
                 [{"text": BUTTON_NAMES}, {"text": BUTTON_EDIT}],
-                [{"text": BUTTON_DEMO1}],
                 [{"text": BUTTON_STATUS}, {"text": BUTTON_RETRY}],
                 [{"text": BUTTON_TEST}, {"text": BUTTON_CLEAR}, {"text": BUTTON_BACK_PANEL}],
             ],
@@ -372,7 +371,12 @@ class SmsBatchController:
                 elif text == BUTTON_SMS1:
                     review = repo.count_review_customer_sms()
                     note = f"\n⏸ {review} اسم منتظر تأیید است (دکمهٔ «{BUTTON_NAMES}»)." if review else ""
-                    self._say(chat_id, "1️⃣ پیامک اول (ثبت سفارش):" + note, self.sms1_keyboard())
+                    hint = (
+                        f"\n\n«{BUTTON_NAMES}»: فقط اسم‌های انگلیسی که خودمان فارسی کرده‌ایم و باید روابط عمومی "
+                        "تأیید یا اصلاح کند.\n"
+                        f"«{BUTTON_EDIT}»: همهٔ سفارش‌های داخل صف؛ هر اسم یا شماره‌ای را می‌توانید قبل از ارسال عوض کنید."
+                    )
+                    self._say(chat_id, "1️⃣ پیامک اول (ثبت سفارش):" + note + hint, self.sms1_keyboard())
                 elif text == BUTTON_SMS2:
                     self._say(chat_id, "2️⃣ پیامک دوم:", self.sms2_keyboard())
                 elif text == BUTTON_SEND2:
@@ -680,7 +684,8 @@ class SmsBatchController:
         page = min(max(page, 0), pages - 1)
         rows = repo.list_pending_customer_sms_recipients(page * _EDIT_PAGE, _EDIT_PAGE)
         lines = [f"📋 گیرندگان صف ({total} نفر) - صفحه {page + 1} از {pages}",
-                 "اگر اسم یا شماره‌ای اشتباه است، دکمهٔ ✏️ همان ردیف را بزنید.\n"]
+                 "همهٔ سفارش‌های صف (نه فقط اسم‌های انگلیسی). اگر اسم یا شماره‌ای اشتباه است، دکمهٔ ✏️ همان ردیف را بزنید.\n"
+                 f"اسم‌های انگلیسی منتظر تأیید از «{BUTTON_NAMES}» بررسی می‌شوند.\n"]
         buttons = []
         for i, (rowid, platform, order_id, phone, name, first) in enumerate(rows, start=page * _EDIT_PAGE + 1):
             shown = name or "— (اسم ثبت نشده)"

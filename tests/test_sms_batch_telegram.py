@@ -175,7 +175,7 @@ def test_preview_status_and_retry_buttons_through_the_real_bot(setup, monkeypatc
     bot.updates = [_msg(22, BOSS, BUTTON_SMS1)]
     tg.poll_updates(repo, ["digikala"])
     sms1 = [b["reply_markup"] for b in bot.sent_to(BOSS) if "keyboard" in b["reply_markup"]][-1]
-    assert _buttons(sms1)[:5] == [BUTTON_TEXT, BUTTON_NAMES, BUTTON_EDIT, BUTTON_DEMO1, BUTTON_STATUS]
+    assert _buttons(sms1)[:5] == [BUTTON_TEXT, BUTTON_DEMO1, BUTTON_NAMES, BUTTON_EDIT, BUTTON_STATUS]
     bot.updates = [_msg(23, BOSS, BUTTON_PANEL)]
     tg.poll_updates(repo, ["digikala"])
     bot.updates = [_msg(21, BOSS, BUTTON_BACK)]

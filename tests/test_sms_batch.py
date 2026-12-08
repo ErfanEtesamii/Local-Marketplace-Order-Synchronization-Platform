@@ -147,10 +147,10 @@ def test_button_only_for_the_two_operators(world):
     panel = [b["text"] for row in ctl.panel_keyboard()["keyboard"] for b in row]
     assert panel == [BUTTON_SMS1, BUTTON_SMS2, BUTTON_BACK]
     sms1 = [b["text"] for row in ctl.sms1_keyboard()["keyboard"] for b in row]
-    assert sms1 == [BUTTON_TEXT, BUTTON_NAMES, BUTTON_EDIT, BUTTON_DEMO1, BUTTON_STATUS, BUTTON_RETRY, BUTTON_TEST,
+    assert sms1 == [BUTTON_TEXT, BUTTON_DEMO1, BUTTON_NAMES, BUTTON_EDIT, BUTTON_STATUS, BUTTON_RETRY, BUTTON_TEST,
                     BUTTON_CLEAR, BUTTON_BACK_PANEL]
     # long labels two per row, short ones three per row
-    assert [len(r) for r in ctl.sms1_keyboard()["keyboard"]] == [1, 2, 1, 2, 3]
+    assert [len(r) for r in ctl.sms1_keyboard()["keyboard"]] == [2, 2, 2, 3]
     sms2 = [b["text"] for row in ctl.sms2_keyboard()["keyboard"] for b in row]
     assert sms2 == [BUTTON_SEND2, BUTTON_DEMO2, BUTTON_BACK_PANEL]
 
@@ -162,7 +162,7 @@ def test_panel_button_opens_the_three_buttons_and_back_returns(repo, world):
     assert chat == BOSS and "پنل پیامکی" in text
     assert [b["text"] for row in kb["keyboard"] for b in row][:2] == [BUTTON_SMS1, BUTTON_SMS2]
     assert ctl.handle_message(BOSS, BUTTON_SMS1, repo)
-    assert [b["text"] for row in tg.sent[-1][2]["keyboard"] for b in row][:3] == [BUTTON_TEXT, BUTTON_NAMES, BUTTON_EDIT]
+    assert [b["text"] for row in tg.sent[-1][2]["keyboard"] for b in row][:3] == [BUTTON_TEXT, BUTTON_DEMO1, BUTTON_NAMES]
     assert ctl.handle_message(BOSS, BUTTON_BACK_PANEL, repo)
     assert [b["text"] for row in tg.sent[-1][2]["keyboard"] for b in row][:2] == [BUTTON_SMS1, BUTTON_SMS2]
     assert ctl.handle_message(PR, BUTTON_BACK, repo)
