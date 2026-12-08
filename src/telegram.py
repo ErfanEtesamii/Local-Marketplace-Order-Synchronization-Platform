@@ -273,11 +273,15 @@ _REPORT_MENU_BUTTON_TEXT = "📊 دریافت گزارش بازه دلخواه"
 # looked cramped. The first-version labels are still ACCEPTED (see
 # _LEGACY_* below) because Telegram keeps showing a user's old keyboard
 # until they press /start again - an old button must keep working.
-_REPORT_LAST_24H_BUTTON_TEXT = "🕐 گزارش ۲۴ ساعت"
+# The first button is TODAY's report (client request 2026-12-08): from Iran-local
+# midnight until now, not a rolling 24 hours. Its constant keeps the old name.
+_REPORT_LAST_24H_BUTTON_TEXT = "🕐 گزارش امروز"
+_TODAY_WINDOW = "today"
 _REPORT_LAST_7D_BUTTON_TEXT = "📅 گزارش ۷ روز"
 _REPORT_LAST_30D_BUTTON_TEXT = "🗓 گزارش ۳۰ روز"
 _REPORT_CUSTOM_BUTTON_TEXT = "📊 گزارش دلخواه"
 _LEGACY_LAST_24H_BUTTON_TEXT = "🕐 دریافت گزارش ۲۴ ساعت گذشته"
+_LEGACY_24H_SHORT_BUTTON_TEXT = "🕐 گزارش ۲۴ ساعت"
 _LEGACY_LAST_7D_BUTTON_TEXT = "📅 دریافت گزارش ۷ روز گذشته"
 _LEGACY_LAST_30D_BUTTON_TEXT = "🗓 دریافت گزارش ۳۰ روز گذشته"
 
@@ -285,8 +289,8 @@ _LEGACY_LAST_30D_BUTTON_TEXT = "🗓 دریافت گزارش ۳۰ روز گذش�
 # human label of the window used in the "from X ago until now" line)
 _ROLLING_REPORTS = {}
 for _texts, _title, _window, _label in (
-    ((_REPORT_LAST_24H_BUTTON_TEXT, _LEGACY_LAST_24H_BUTTON_TEXT),
-     "📊 گزارش ۲۴ ساعت گذشته", timedelta(hours=24), "۲۴ ساعت"),
+    ((_REPORT_LAST_24H_BUTTON_TEXT, _LEGACY_LAST_24H_BUTTON_TEXT, _LEGACY_24H_SHORT_BUTTON_TEXT),
+     "📊 گزارش امروز", _TODAY_WINDOW, ""),
     ((_REPORT_LAST_7D_BUTTON_TEXT, _LEGACY_LAST_7D_BUTTON_TEXT),
      "📊 گزارش ۷ روز گذشته", timedelta(days=7), "۷ روز"),
     ((_REPORT_LAST_30D_BUTTON_TEXT, _LEGACY_LAST_30D_BUTTON_TEXT),
@@ -1486,7 +1490,7 @@ class TelegramNotifier:
             "👋 سلام و خوش‌آمدید!\n\n"
             "این بات گزارش فروش رو به‌صورت زنده و لحظه‌ای "
             "از سیستم براتون می‌سازه.\n\n"
-            "از دکمه‌های پایین صفحه، گزارش ۲۴ ساعت، ۷ روز یا ۳۰ روز گذشته "
+            "از دکمه‌های پایین صفحه، گزارش امروز، ۷ روز یا ۳۰ روز گذشته "
             "رو بگیرید، یا با «📊 گزارش دلخواه» هر بازه‌ای که "
             "خواستید انتخاب کنید 👇",
             _report_start_keyboard(),
@@ -1678,12 +1682,19 @@ class TelegramNotifier:
         Never raises (called from poll_updates()'s update loop)."""
         title, window, window_label = _ROLLING_REPORTS[button_text]
         until = datetime.now(timezone.utc)
-        since = until - window
-        # First line says in words what the window is ("from 24 hours ago
-        # until right now"); the two lines under it give the exact
-        # moments, one per line so each stays readable on a phone.
+        if window == _TODAY_WINDOW:
+            # Today = from Iran-local midnight until now.
+            local_now = until.astimezone(IRAN_TZ)
+            since = local_now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+            first_line = "🕐 از ابتدای امروز (۰۰:۰۰ بامداد) تا همین لحظه"
+        else:
+            since = until - window
+            first_line = f"🕐 از {window_label} پیش تا همین لحظه"
+        # First line says in words what the window is; the two lines under
+        # it give the exact moments, one per line so each stays readable
+        # on a phone.
         period_line = (
-            f"🕐 از {window_label} پیش تا همین لحظه\n"
+            f"{first_line}\n"
             f"📅 از {self._format_jalali_datetime(since)}\n"
             f"📅 تا {self._format_jalali_datetime(until)}"
         )

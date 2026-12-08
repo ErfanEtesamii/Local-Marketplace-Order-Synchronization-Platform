@@ -78,7 +78,8 @@ def test_button_labels_are_short_enough_to_stay_on_one_line():
 @pytest.mark.parametrize(
     "legacy, window",
     [
-        (_LEGACY_LAST_24H_BUTTON_TEXT, timedelta(hours=24)),
+        (_LEGACY_LAST_24H_BUTTON_TEXT, "today"),
+        ("🕐 گزارش ۲۴ ساعت", "today"),
         (_LEGACY_LAST_7D_BUTTON_TEXT, timedelta(days=7)),
         (_LEGACY_LAST_30D_BUTTON_TEXT, timedelta(days=30)),
     ],
@@ -91,7 +92,13 @@ def test_old_long_button_labels_still_work(legacy, window):
          patch.object(n, "_get_didar_client", return_value=didar):
         n._handle_report_message({"chat": {"id": CHAT}, "text": legacy})
     (since, until), = didar.calls
-    assert until - since == window
+    if window == "today":
+        from src.telegram import IRAN_TZ
+        local = since.astimezone(IRAN_TZ)
+        assert (local.hour, local.minute, local.second) == (0, 0, 0)
+        assert local.date() == until.astimezone(IRAN_TZ).date()
+    else:
+        assert until - since == window
 
 
 @pytest.mark.parametrize("label", [_REPORT_CUSTOM_BUTTON_TEXT, _REPORT_MENU_BUTTON_TEXT])
@@ -110,7 +117,7 @@ def test_both_custom_report_labels_start_the_picker(label):
 @pytest.mark.parametrize(
     "button, window, title, label",
     [
-        (_REPORT_LAST_24H_BUTTON_TEXT, timedelta(hours=24), "📊 گزارش ۲۴ ساعت گذشته", "۲۴ ساعت"),
+        (_REPORT_LAST_24H_BUTTON_TEXT, "today", "📊 گزارش امروز", ""),
         (_REPORT_LAST_7D_BUTTON_TEXT, timedelta(days=7), "📊 گزارش ۷ روز گذشته", "۷ روز"),
         (_REPORT_LAST_30D_BUTTON_TEXT, timedelta(days=30), "📊 گزارش ۳۰ روز گذشته", "۳۰ روز"),
     ],
@@ -127,7 +134,13 @@ def test_button_sends_rolling_report_with_note(button, window, title, label):
 
     # Window is exactly `window` long and ends "now".
     (since, until), = didar.calls
-    assert until - since == window
+    if window == "today":
+        from src.telegram import IRAN_TZ
+        local = since.astimezone(IRAN_TZ)
+        assert (local.hour, local.minute, local.second) == (0, 0, 0)
+        assert local.date() == until.astimezone(IRAN_TZ).date()
+    else:
+        assert until - since == window
     assert before <= until <= datetime.now(timezone.utc)
 
     # A "please wait" message first, then edited into the report.
@@ -137,7 +150,10 @@ def test_button_sends_rolling_report_with_note(button, window, title, label):
     assert text.startswith(title)
     # Says in words what the window is, then the exact from/until moments.
     lines = text.split("\n")
-    assert lines[1] == f"🕐 از {label} پیش تا همین لحظه"
+    if window == "today":
+        assert lines[1] == "🕐 از ابتدای امروز (۰۰:۰۰ بامداد) تا همین لحظه"
+    else:
+        assert lines[1] == f"🕐 از {label} پیش تا همین لحظه"
     assert lines[2].startswith("📅 از ") and lines[3].startswith("📅 تا ")
     assert "└─ 3 معامله\n└─ 250,000 ریال" in text      # Total == sum of Channels
     assert "🔴 دیجی‌کالا\n└─ 2 سفارش\n└─ 200,000 ریال" in text
