@@ -105,6 +105,23 @@ def first_name_of(full_name: str | None) -> str | None:
     return name
 
 
+def clean_full_name(full_name: str | None) -> str | None:
+    """Display name stored with the queue row (shown to the operator, who may
+    correct it): control chars removed, Arabic ي/ك normalised, spaces
+    collapsed, at most 60 characters. None when empty."""
+    if not full_name:
+        return None
+    cleaned = re.sub(r"[\u0000-\u001f\u200b-\u200f\u202a-\u202e]", " ", str(full_name))
+    cleaned = " ".join(cleaned.replace("ي", "ی").replace("ك", "ک").split())
+    return cleaned[:60] or None
+
+
+def display_phone(phone: str | None) -> str:
+    """"+989121234567" -> "09121234567" (how Iranians read it)."""
+    p = (phone or "").strip()
+    return "0" + p[3:] if p.startswith("+98") else p
+
+
 def build_message(first_name: str | None) -> str:
     """The پیامک ۱ text for one customer (see first_name_of)."""
     return f"{first_name or _NAME_FALLBACK} جان،\nسفارشت در فراز هنر ثبت و در حال پردازشه.\nfarazhonar.com"
@@ -324,9 +341,29 @@ class CustomerSmsNotifier:
                 return
             delay = timedelta(hours=_env_int("CUSTOMER_SMS_DELAY_HOURS", 5))
             send_after = self._apply_quiet_hours(created + delay)
+            first_name = first_name_of(order.customer_full_name)
+            customer_name = clean_full_name(order.customer_full_name)
+            # A name typed in Latin letters was transliterated to Persian by
+            # a rule-based guesser: public relations must approve it before
+            # the SMS may go out - unless they already approved/corrected
+            # that same first name earlier (then we simply reuse it).
+            original = getattr(order, "customer_name_original", None)
+            name_status = None
+            if original:
+                learned = repository.get_name_fix(original)
+                if learned:
+                    rest = (customer_name or "").split(" ", 1)[1:] 
+                    customer_name = " ".join([learned, *rest]) if rest else learned
+                    first_name = learned
+                    name_status = "ok"
+                else:
+                    name_status = "review"
             if repository.enqueue_customer_sms(
                 order.source, order.source_order_id, phone, send_after,
-                first_name=first_name_of(order.customer_full_name),
+                first_name=first_name,
+                customer_name=customer_name,
+                name_original=clean_full_name(original),
+                name_status=name_status,
             ):
                 log.info(
                     "customer_sms: queued %s order %s for %s",

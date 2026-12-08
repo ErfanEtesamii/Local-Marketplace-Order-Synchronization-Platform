@@ -164,7 +164,7 @@ import httpx
 
 from src.config import SnappShopConfig, settings
 from src.currency import to_rial
-from src.finglish import persianize_name
+from src.finglish import is_latin_name, persianize_name
 from src.http_utils import default_retry, raise_for_status_with_body
 from src.logger import get_logger
 from src.marketplaces.base import MarketplaceAdapter, NormalizedOrder, OrderItem
@@ -353,6 +353,7 @@ class SnappShop2Adapter(MarketplaceAdapter):
             # since Didar's Contact model doesn't have a matching field
             # either.
             customer_full_name=persianize_name(full_name),
+            customer_name_original=(full_name if is_latin_name(full_name) else None),
             customer_mobile=customer.get("phone"),
             customer_address=customer_address,
             ship_time=_parse_date(pickup_start) if pickup_start else None,
@@ -500,4 +501,4 @@ def _parse_date(value: str | None) -> datetime:
         # observed offset-aware timestamps.
         return dt if dt.tzinfo else dt.replace(tzinfo=_SNAPP_NAIVE_TZ).astimezone(timezone.utc)
     except ValueError:
-        return datetime.now(timezone.utc)
+        return datetime.now(timezone.utc)

@@ -333,3 +333,27 @@ def test_normalized_order_exposes_has_delivery_address():
     import inspect
     # the adapter must pass has_delivery_address (address is populated only for vendor delivery)
     assert "has_delivery_address=bool(address)" in inspect.getsource(SnappShopAdapter._normalize_order)
+
+
+def test_partial_catalog_load_keeps_old_titles_and_retries_soon(monkeypatch):
+    """A rate-limited (429) catalog load must not wipe titles we already
+    knew, and must not be cached for the full TTL."""
+    import src.marketplaces.snappshop as mod
+
+    monkeypatch.setattr(mod, "_TITLE_PAGE_PAUSE_S", 0)
+    monkeypatch.setattr(mod, "_TITLE_429_WAIT_S", 0)
+    adapter = SnappShopAdapter(config=_CFG)
+    adapter._title_cache = {"111": "قندان نقلی"}
+    adapter._title_cache_at = -10_000.0  # expired
+
+    def fake_page(page):
+        if page == 1:
+            return {"data": [{"id": 1, "product_number": 222, "title": "جا شمعی"}] * 20}
+        raise RuntimeError("429 Too Many Requests")
+
+    monkeypatch.setattr(adapter, "_get_catalog_page", fake_page)
+    titles = adapter._load_product_titles()
+    assert titles["111"] == "قندان نقلی"   # old title survived
+    assert titles["222"] == "جا شمعی"      # new one added
+    import time
+    assert time.monotonic() - adapter._title_cache_at >= mod._TITLE_CACHE_TTL_S - mod._TITLE_RETRY_TTL_S - 1

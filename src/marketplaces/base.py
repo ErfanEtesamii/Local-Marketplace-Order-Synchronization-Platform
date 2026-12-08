@@ -57,6 +57,10 @@ class NormalizedOrder:
     # in this project) do not provide them at all. Downstream (Didar contact
     # creation) must handle the case where these are empty.
     customer_full_name: str | None = None
+    # The name exactly as the customer typed it, ONLY when it was written in
+    # Latin letters and customer_full_name is therefore our Persian
+    # transliteration of it (None otherwise) - the SMS name review uses it.
+    customer_name_original: str | None = None
     customer_mobile: str | None = None
 
     # Extended customer/contact fields (client request, 2026-09: a new
@@ -143,10 +147,6 @@ class NormalizedOrder:
     # populated (it is only for vendor-delivered orders - see
     # src/snappshop_order_type.py). None = unknown / not applicable.
     has_delivery_address: bool | None = None
-    # True only for Digikala 3-hour ("ارسال ۳ ساعته") shipments, i.e. rows that
-    # came from the near-by-stores endpoint (digikala_nearby.py). Drives the
-    # express Didar column + note for Digikala (client request 2026-12).
-    is_three_hour: bool = False
 
 
 class MarketplaceAdapter(ABC):

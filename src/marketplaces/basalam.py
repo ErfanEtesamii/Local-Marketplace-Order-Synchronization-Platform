@@ -45,7 +45,7 @@ from src.http_utils import default_retry, raise_for_status_with_body
 
 from src.config import BasalamConfig, settings
 from src.currency import to_rial
-from src.finglish import persianize_name
+from src.finglish import is_latin_name, persianize_name
 from src.logger import get_logger
 from src.marketplaces.base import MarketplaceAdapter, NormalizedOrder, OrderItem
 
@@ -330,6 +330,7 @@ class BasalamAdapter(MarketplaceAdapter):
             # script here - see src/finglish.py for how/why this is
             # approximate.
             customer_full_name=persianize_name(recipient.get("name") or None),
+            customer_name_original=(recipient.get("name") if is_latin_name(recipient.get("name")) else None),
             customer_mobile=recipient.get("mobile") or None,
             # Confirmed on the same recipient object as name/mobile above -
             # full delivery address text and postal code, same

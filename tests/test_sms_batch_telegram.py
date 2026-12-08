@@ -170,7 +170,14 @@ def test_preview_status_and_retry_buttons_through_the_real_bot(setup, monkeypatc
     bot.updates = [_msg(20, BOSS, BUTTON_PANEL)]
     tg.poll_updates(repo, ["digikala"])
     panel = [b["reply_markup"] for b in bot.sent_to(BOSS) if "keyboard" in b["reply_markup"]][-1]
-    assert _buttons(panel) == [BUTTON_TEXT, BUTTON_STATUS, BUTTON_RETRY, "🧪 ارسال تست", "🗑 خالی کردن صف", BUTTON_BACK]
+    from src.sms_batch import BUTTON_SMS1, BUTTON_SMS2
+    assert _buttons(panel) == [BUTTON_SMS1, BUTTON_SMS2, BUTTON_BACK]
+    bot.updates = [_msg(22, BOSS, BUTTON_SMS1)]
+    tg.poll_updates(repo, ["digikala"])
+    sms1 = [b["reply_markup"] for b in bot.sent_to(BOSS) if "keyboard" in b["reply_markup"]][-1]
+    assert _buttons(sms1)[:5] == [BUTTON_TEXT, "✅ تأیید اسم‌ها", "✏️ بررسی و ویرایش گیرنده‌ها", BUTTON_STATUS, BUTTON_RETRY]
+    bot.updates = [_msg(23, BOSS, BUTTON_PANEL)]
+    tg.poll_updates(repo, ["digikala"])
     bot.updates = [_msg(21, BOSS, BUTTON_BACK)]
     tg.poll_updates(repo, ["digikala"])
     main = [b["reply_markup"] for b in bot.sent_to(BOSS) if "keyboard" in b["reply_markup"]][-1]

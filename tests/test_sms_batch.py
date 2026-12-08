@@ -14,8 +14,9 @@ from src.customer_sms import CustomerSmsNotifier
 from src.db.repository import Repository
 from src.marketplaces.base import NormalizedOrder
 from src.sms_batch import (
-    BUTTON_BACK, BUTTON_CLEAR, BUTTON_PANEL, BUTTON_RETRY, BUTTON_STATUS, BUTTON_TEST,
-    BUTTON_TEXT, SmsBatchController, parse_ip, parse_ip_checked,
+    BUTTON_BACK, BUTTON_CLEAR, BUTTON_EDIT, BUTTON_PANEL, BUTTON_RETRY, BUTTON_STATUS, BUTTON_TEST,
+    BUTTON_TEXT, BUTTON_SMS1, BUTTON_SMS2, BUTTON_SEND2, BUTTON_NAMES, BUTTON_BACK_PANEL,
+    SmsBatchController, parse_ip, parse_ip_checked,
 )
 
 PR, BOSS, OTHER = 222, 111, 999          # IP/PR account, second operator, stranger
@@ -144,7 +145,12 @@ def test_button_only_for_the_two_operators(world):
     assert ctl.keyboard_rows(PR) == [[{"text": BUTTON_PANEL}]]
     assert ctl.keyboard_rows(OTHER) == []
     panel = [b["text"] for row in ctl.panel_keyboard()["keyboard"] for b in row]
-    assert panel == [BUTTON_TEXT, BUTTON_STATUS, BUTTON_RETRY, BUTTON_TEST, BUTTON_CLEAR, BUTTON_BACK]
+    assert panel == [BUTTON_SMS1, BUTTON_SMS2, BUTTON_BACK]
+    sms1 = [b["text"] for row in ctl.sms1_keyboard()["keyboard"] for b in row]
+    assert sms1 == [BUTTON_TEXT, BUTTON_NAMES, BUTTON_EDIT, BUTTON_STATUS, BUTTON_RETRY, BUTTON_TEST,
+                    BUTTON_CLEAR, BUTTON_BACK_PANEL]
+    sms2 = [b["text"] for row in ctl.sms2_keyboard()["keyboard"] for b in row]
+    assert sms2 == [BUTTON_SEND2, BUTTON_BACK_PANEL]
 
 
 def test_panel_button_opens_the_three_buttons_and_back_returns(repo, world):
@@ -152,7 +158,11 @@ def test_panel_button_opens_the_three_buttons_and_back_returns(repo, world):
     assert ctl.handle_message(BOSS, BUTTON_PANEL, repo)
     chat, text, kb = tg.sent[-1]
     assert chat == BOSS and "پنل پیامکی" in text
-    assert [b["text"] for row in kb["keyboard"] for b in row][:3] == [BUTTON_TEXT, BUTTON_STATUS, BUTTON_RETRY]
+    assert [b["text"] for row in kb["keyboard"] for b in row][:2] == [BUTTON_SMS1, BUTTON_SMS2]
+    assert ctl.handle_message(BOSS, BUTTON_SMS1, repo)
+    assert [b["text"] for row in tg.sent[-1][2]["keyboard"] for b in row][:3] == [BUTTON_TEXT, BUTTON_NAMES, BUTTON_EDIT]
+    assert ctl.handle_message(BOSS, BUTTON_BACK_PANEL, repo)
+    assert [b["text"] for row in tg.sent[-1][2]["keyboard"] for b in row][:2] == [BUTTON_SMS1, BUTTON_SMS2]
     assert ctl.handle_message(PR, BUTTON_BACK, repo)
     assert tg.sent[-1][0] == PR and tg.sent[-1][2] == {"keyboard": []}   # main keyboard again
     assert ctl.handle_message(OTHER, BUTTON_PANEL, repo) is False        # strangers: nothing
@@ -582,7 +592,7 @@ def test_inside_quiet_hours_the_preview_is_forced_with_a_warning(repo, world, mo
     chat, text, kb = tg.sent[-1]
     assert chat == BOSS and "ساعت سکوت" in text
     assert ctl._load(repo)["state"] == "awaiting_confirm"
-    assert "با این حال" in kb["inline_keyboard"][0][0]["text"]
+    assert "با این حال" in kb["inline_keyboard"][1][0]["text"]
 
 
 @respx.mock
@@ -926,3 +936,189 @@ def test_batch_text_uses_each_customers_first_name(repo, world):
         ctl.tick(repo, T0 + timedelta(hours=1, seconds=10 * i))
     texts = [json.loads(c.request.content)["textMessage"]["text"] for c in local.calls]
     assert texts == [build_message("جواد"), build_message(None)]
+
+
+# ---- review / edit recipients before sending (2026-12-01) ----
+
+def _enqueue_named(sms, repo, names):
+    from dataclasses import replace
+    for i, name in enumerate(names, start=1):
+        o = replace(_order(str(i), f"0912123456{i}", i), customer_full_name=name)
+        sms.enqueue(o, repo, now=T0 + timedelta(minutes=i))
+
+
+def _rowid(repo, order_id):
+    return [r[0] for r in repo.list_pending_customer_sms_recipients(0, 50) if r[2] == order_id][0]
+
+
+def test_edit_list_shows_full_name_and_phone_for_the_operators(repo, world):
+    tg, sms, ctl, _ = world
+    _enqueue_named(sms, repo, ["جواد رضایی", None])
+    assert ctl.handle_message(PR, BUTTON_EDIT, repo)
+    chat, text, kb = tg.sent[-1]
+    assert chat == PR
+    assert "جواد رضایی" in text and "09121234561" in text and "09121234562" in text
+    assert "اسم ثبت نشده" in text
+    assert len([r for r in kb["inline_keyboard"] if r[0]["callback_data"].startswith("sms:ee:")]) == 2
+    assert ctl.handle_message(OTHER, BUTTON_EDIT, repo) is False
+
+
+@respx.mock
+def test_operator_can_fix_name_and_phone_and_the_message_uses_them(repo, world):
+    from src.customer_sms import build_message
+    tg, sms, ctl, _ = world
+    _enqueue_named(sms, repo, ["جواد رضایی"])
+    rid = _rowid(repo, "1")
+    ctl.handle_callback(PR, f"sms:ee:{rid}", repo)
+    assert "اسم فعلی: جواد رضایی" in tg.sent[-1][1]
+    assert ctl.handle_message(PR, "آقای مهدی موسوی\n۰۹۱۲۱۱۱۱۱۱۱", repo)
+    row = repo.get_customer_sms_recipient(rid)
+    assert row[3] == "+989121111111" and row[4] == "آقای مهدی موسوی" and row[5] == "مهدی"
+    assert "✅" in tg.sent[-1][1]
+    # no longer in edit mode: ordinary text is not consumed
+    assert ctl.handle_message(PR, "سلام", repo) is False
+    # the batch sends the corrected data
+    local = respx.post(f"{LOCAL}/message").mock(return_value=httpx.Response(202, json={"id": "m1", "state": "Pending"}))
+    respx.get(f"{LOCAL}/message/m1").mock(return_value=httpx.Response(200, json={"id": "m1", "state": "Sent"}))
+    respx.post(f"{CLOUD}/3rdparty/v1/messages").mock(return_value=httpx.Response(202))
+    _go(ctl, repo)
+    for i in range(0, 100):
+        ctl.tick(repo, T0 + timedelta(hours=1, seconds=10 * i))
+    body = json.loads(local.calls[0].request.content)
+    assert body["phoneNumbers"] == ["+989121111111"]
+    assert body["textMessage"]["text"] == build_message("مهدی")
+
+
+def test_invalid_phone_or_name_is_refused_and_nothing_changes(repo, world):
+    tg, sms, ctl, _ = world
+    _enqueue_named(sms, repo, ["جواد رضایی"])
+    rid = _rowid(repo, "1")
+    ctl.handle_callback(PR, f"sms:ee:{rid}", repo)
+    assert ctl.handle_message(PR, "0912123", repo)          # too short
+    assert "معتبر نیست" in tg.sent[-1][1]
+    assert ctl.handle_message(PR, "جواد 12", repo)           # digits in a name
+    assert "معتبر نیست" in tg.sent[-1][1]
+    row = repo.get_customer_sms_recipient(rid)
+    assert row[3] == "+989121234561" and row[4] == "جواد رضایی"
+
+
+def test_pressing_a_menu_button_or_cancel_leaves_edit_mode(repo, world):
+    tg, sms, ctl, _ = world
+    _enqueue_named(sms, repo, ["جواد رضایی", "سارا احمدی"])
+    rid = _rowid(repo, "1")
+    ctl.handle_callback(PR, f"sms:ee:{rid}", repo)
+    ctl.handle_message(PR, BUTTON_STATUS, repo)               # a menu button, not a name
+    assert ctl.handle_message(PR, "رضا", repo) is False
+    assert repo.get_customer_sms_recipient(rid)[4] == "جواد رضایی"
+    ctl.handle_callback(PR, f"sms:ee:{rid}", repo)
+    ctl.handle_callback(PR, "sms:ex", repo)
+    assert ctl.handle_message(PR, "رضا", repo) is False
+
+
+def test_row_that_is_no_longer_pending_cannot_be_edited(repo, world):
+    tg, sms, ctl, _ = world
+    _enqueue_named(sms, repo, ["جواد رضایی"])
+    rid = _rowid(repo, "1")
+    repo.mark_customer_sms_skipped("digikala", "1", "x")
+    ctl.handle_callback(PR, f"sms:ee:{rid}", repo)
+    assert "دیگر در صف نیست" in tg.sent[-1][1]
+    assert ctl.handle_message(PR, "رضا", repo) is False
+
+
+def test_edit_list_pages_and_preview_has_the_edit_button(repo, world, monkeypatch):
+    monkeypatch.setenv("CUSTOMER_SMS_CONFIRM", "true")
+    tg, sms, ctl, _ = world
+    _enqueue_named(sms, repo, [f"نام{chr(0x0627 + i)} تست" for i in range(11)])
+    ctl.handle_message(PR, BUTTON_EDIT, repo)
+    _chat, _text, kb = tg.sent[-1]
+    assert any(b["callback_data"] == "sms:ep:1" for row in kb["inline_keyboard"] for b in row)
+    ctl.handle_callback(PR, "sms:ep:1", repo)
+    assert "صفحه 2 از 2" in tg.sent[-1][1]
+    ctl.handle_message(BOSS, BUTTON_TEXT, repo)
+    assert any(b["callback_data"] == "sms:ep:0" for row in tg.sent[-1][2]["inline_keyboard"] for b in row)
+
+
+# ------------------------------------------------------------------ پیامک دوم (button only for now)
+def test_sms2_section_has_an_inactive_send_button(repo, world):
+    tg, _, ctl, _ = world
+    assert ctl.handle_message(BOSS, BUTTON_SMS2, repo)
+    assert [b["text"] for row in tg.sent[-1][2]["keyboard"] for b in row] == [BUTTON_SEND2, BUTTON_BACK_PANEL]
+    assert ctl.handle_message(BOSS, BUTTON_SEND2, repo)
+    assert "تعریف نشده" in tg.sent[-1][1]
+    assert repo.count_pending_customer_sms() == 0          # nothing was queued or sent
+
+
+# ------------------------------------------------------------------ name approval
+def _latin_order(oid, mobile, original, persian, minutes=0):
+    o = _order(oid, mobile, minutes)
+    return NormalizedOrder(**{**o.__dict__, "customer_full_name": persian, "customer_name_original": original})
+
+
+def _enqueue_latin(sms, repo, oid, original="Mohammad Ahmadi", persian="محمد احمدی", minutes=1):
+    sms.enqueue(_latin_order(oid, f"0912123456{oid}", original, persian, minutes), repo,
+                now=T0 + timedelta(minutes=minutes))
+
+
+def test_transliterated_name_is_held_back_until_approved(repo, world):
+    tg, sms, ctl, _ = world
+    _enqueue(sms, repo, n=1)                              # a Persian name order: no review
+    _enqueue_latin(sms, repo, "7")                        # Latin name: needs review
+    assert repo.count_pending_customer_sms() == 2
+    assert repo.count_review_customer_sms() == 1
+    assert repo.claim_pending_customer_sms("b1") == 1     # only the normal one is in the batch
+    # the list shows original -> Persian and offers approve/edit buttons
+    assert ctl.handle_message(BOSS, BUTTON_NAMES, repo)
+    text, kb = tg.sent[-1][1], tg.sent[-1][2]
+    assert "Mohammad Ahmadi" in text and "محمد احمدی" in text
+    cbs = [b["callback_data"] for row in kb["inline_keyboard"] for b in row]
+    rowid = repo.list_review_customer_sms()[0][0]
+    assert f"sms:nok:{rowid}" in cbs and f"sms:ee:{rowid}" in cbs
+
+
+def test_approving_releases_the_row_and_is_remembered(repo, world):
+    tg, sms, ctl, _ = world
+    _enqueue_latin(sms, repo, "7")
+    assert ctl.handle_callback(BOSS, f"sms:nok:{repo.list_review_customer_sms()[0][0]}", repo)
+    assert repo.count_review_customer_sms() == 0
+    assert repo.claim_pending_customer_sms("b1") == 1
+    # next order with the same first name is trusted automatically
+    _enqueue_latin(sms, repo, "8", original="mohammad rezaei", persian="محمد رضایی", minutes=2)
+    assert repo.count_review_customer_sms() == 0
+
+
+def test_correcting_a_name_approves_it_and_teaches_the_fix(repo, world):
+    tg, sms, ctl, _ = world
+    _enqueue_latin(sms, repo, "7", original="Hamed Rad", persian="هامد راد")
+    rowid = repo.list_review_customer_sms()[0][0]
+    assert ctl.handle_callback(BOSS, f"sms:ee:{rowid}", repo)
+    assert ctl.handle_message(BOSS, "حامد راد", repo)
+    assert repo.count_review_customer_sms() == 0
+    assert repo.get_name_fix("hamed sadeghi") == "حامد"
+    _enqueue_latin(sms, repo, "8", original="Hamed Sadeghi", persian="هامد صادقی", minutes=2)
+    row = repo.list_pending_customer_sms_recipients(0, 10)[-1]
+    assert row[5] == "حامد" and repo.count_review_customer_sms() == 0   # first name was fixed automatically
+
+
+def test_button_with_only_held_back_names_explains_and_sends_nothing(repo, world):
+    tg, sms, ctl, _ = world
+    _enqueue_latin(sms, repo, "7")
+    assert ctl.handle_message(BOSS, BUTTON_TEXT, repo)
+    assert "منتظر تأیید اسم" in tg.sent[-1][1]
+    assert repo.get_report_marker("sms_batch_state") in (None, "")
+
+
+def test_approve_all_on_page(repo, world):
+    tg, sms, ctl, _ = world
+    _enqueue_latin(sms, repo, "7"); _enqueue_latin(sms, repo, "8", original="Ali Rezaei", persian="الی رضایی", minutes=2)
+    assert ctl.handle_callback(PR, "sms:nall:0", repo)
+    assert repo.count_review_customer_sms() == 0
+    assert ctl.handle_callback(OTHER, "sms:nok:1", repo)   # strangers are swallowed, nothing happens
+
+
+def test_auto_mode_queries_also_hold_back_unapproved_names(repo, world):
+    _, sms, _, _ = world
+    _enqueue(sms, repo, n=1)
+    _enqueue_latin(sms, repo, "7")
+    later = T0 + timedelta(days=2)
+    assert len(repo.get_due_customer_sms(later, 5, 10)) == 1      # only the approved/normal one
+    assert repo.count_overdue_customer_sms(later) == 1            # no false "gateway down" alarm

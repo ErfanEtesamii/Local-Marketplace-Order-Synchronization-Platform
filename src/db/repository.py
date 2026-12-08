@@ -279,9 +279,24 @@ CREATE TABLE IF NOT EXISTS customer_sms_queue (
     accepted_at     TEXT,
     batch_id        TEXT,
     first_name      TEXT,
+    customer_name   TEXT,
     PRIMARY KEY (platform, source_order_id)
 );
+
+-- Names the public-relations team approved or corrected: Latin first name
+-- (lowercase) -> the Persian first name to use next time.
+CREATE TABLE IF NOT EXISTS sms_name_fixes (
+    original   TEXT PRIMARY KEY,
+    persian    TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
+
+
+def _name_fix_key(original: str | None) -> str | None:
+    """Lowercased first word of a Latin full name (the key of sms_name_fixes)."""
+    words = (original or "").strip().lower().split()
+    return words[0].strip(".,!?'\"-_") if words else None
 
 
 @dataclass(frozen=True)
@@ -345,7 +360,7 @@ class Repository:
             # customer_sms_queue.due_at (original due time, never moved by
             # retry backoff) was added right after the table itself; same
             # "duplicate column" tolerance as above for fresh/migrated DBs.
-            for column in ("due_at", "gateway_id", "gateway_route", "accepted_at", "batch_id", "first_name"):
+            for column in ("due_at", "gateway_id", "gateway_route", "accepted_at", "batch_id", "first_name", "customer_name", "name_status", "name_original"):
                 try:
                     conn.execute(f"ALTER TABLE customer_sms_queue ADD COLUMN {column} TEXT")
                 except sqlite3.OperationalError:
@@ -755,6 +770,9 @@ class Repository:
     def enqueue_customer_sms(
         self, platform: str, source_order_id: str, phone: str, send_after: datetime,
         first_name: str | None = None,
+        customer_name: str | None = None,
+        name_original: str | None = None,
+        name_status: str | None = None,
     ) -> bool:
         """Schedule the first customer SMS for this order. INSERT OR
         IGNORE on the (platform, source_order_id) key, so calling this
@@ -765,15 +783,133 @@ class Repository:
             cur = conn.execute(
                 """
                 INSERT OR IGNORE INTO customer_sms_queue
-                    (platform, source_order_id, phone, send_after, status, due_at, first_name)
-                VALUES (?, ?, ?, ?, 'pending', ?, ?)
+                    (platform, source_order_id, phone, send_after, status, due_at, first_name, customer_name,
+                     name_original, name_status)
+                VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)
                 """,
                 (platform, source_order_id, phone,
                  send_after.astimezone(timezone.utc).isoformat(),
                  send_after.astimezone(timezone.utc).isoformat(),
-                 first_name),
+                 first_name, customer_name, name_original, name_status),
             )
             return cur.rowcount > 0
+
+    def list_pending_customer_sms_recipients(self, offset: int = 0, limit: int = 8) -> list[tuple]:
+        """Pending queue rows in sending order, for the Telegram edit list:
+        (rowid, platform, source_order_id, phone, customer_name, first_name)."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT rowid, platform, source_order_id, phone, customer_name, first_name "
+                "FROM customer_sms_queue WHERE status = 'pending' "
+                "ORDER BY COALESCE(due_at, send_after), send_after LIMIT ? OFFSET ?",
+                (limit, offset),
+            ).fetchall()
+        return [tuple(r) for r in rows]
+
+    def get_customer_sms_recipient(self, rowid: int) -> tuple | None:
+        """(rowid, platform, source_order_id, phone, customer_name, first_name, status)."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT rowid, platform, source_order_id, phone, customer_name, first_name, status "
+                "FROM customer_sms_queue WHERE rowid = ?",
+                (rowid,),
+            ).fetchone()
+        return tuple(row) if row else None
+
+    def update_customer_sms_recipient(
+        self, rowid: int, phone: str | None = None,
+        customer_name: str | None = None, first_name: str | None = None,
+    ) -> bool:
+        """Correct a still-PENDING row's phone and/or name (an operator's
+        fix before sending). False if the row is gone or no longer pending."""
+        sets, args = [], []
+        if phone is not None:
+            sets.append("phone = ?"); args.append(phone)
+        if customer_name is not None:
+            sets.append("customer_name = ?"); args.append(customer_name)
+            sets.append("first_name = ?"); args.append(first_name)
+        if not sets:
+            return False
+        with self._connect() as conn:
+            cur = conn.execute(
+                f"UPDATE customer_sms_queue SET {', '.join(sets)} "
+                "WHERE rowid = ? AND status = 'pending'",
+                (*args, rowid),
+            )
+            return cur.rowcount > 0
+
+    # --- name review (public relations approves transliterated names) -----
+    def count_review_customer_sms(self) -> int:
+        """Pending rows whose (transliterated) name is not approved yet -
+        they are held back from every batch."""
+        with self._connect() as conn:
+            return conn.execute(
+                "SELECT COUNT(*) FROM customer_sms_queue "
+                "WHERE status = 'pending' AND name_status = 'review'"
+            ).fetchone()[0]
+
+    def list_review_customer_sms(self, offset: int = 0, limit: int = 8) -> list[tuple]:
+        """(rowid, platform, source_order_id, phone, customer_name, first_name,
+        name_original) of rows waiting for a name approval, in sending order."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT rowid, platform, source_order_id, phone, customer_name, first_name, name_original "
+                "FROM customer_sms_queue WHERE status = 'pending' AND name_status = 'review' "
+                "ORDER BY COALESCE(due_at, send_after), send_after LIMIT ? OFFSET ?",
+                (limit, offset),
+            ).fetchall()
+        return [tuple(r) for r in rows]
+
+    def approve_customer_sms_name(self, rowid: int) -> bool:
+        """Mark one row's name approved and remember it ("mohammad" ->
+        "محمد") so the next order with that name needs no review."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT first_name, name_original FROM customer_sms_queue "
+                "WHERE rowid = ? AND status = 'pending'", (rowid,),
+            ).fetchone()
+            if row is None:
+                return False
+            conn.execute(
+                "UPDATE customer_sms_queue SET name_status = 'ok' WHERE rowid = ?", (rowid,),
+            )
+        self.remember_name_fix(row[1], row[0])
+        return True
+
+    def remember_name_fix(self, original: str | None, persian: str | None) -> None:
+        """Remember original (Latin) full name's FIRST word -> Persian first name."""
+        key = _name_fix_key(original)
+        if not key or not persian:
+            return
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO sms_name_fixes (original, persian, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(original) DO UPDATE SET persian = excluded.persian, updated_at = excluded.updated_at",
+                (key, persian, datetime.now(timezone.utc).isoformat()),
+            )
+
+    def get_name_fix(self, original: str | None) -> str | None:
+        key = _name_fix_key(original)
+        if not key:
+            return None
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT persian FROM sms_name_fixes WHERE original = ?", (key,)
+            ).fetchone()
+        return row[0] if row else None
+
+    def get_customer_sms_name_original(self, rowid: int) -> str | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT name_original FROM customer_sms_queue WHERE rowid = ?", (rowid,)
+            ).fetchone()
+        return row[0] if row else None
+
+    def mark_customer_sms_name_ok(self, rowid: int) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE customer_sms_queue SET name_status = 'ok' WHERE rowid = ?", (rowid,)
+            )
 
     def get_customer_sms_first_name(self, platform: str, source_order_id: str) -> str | None:
         """First name saved with the queued SMS (None for rows queued before
@@ -798,6 +934,7 @@ class Repository:
                 "SELECT platform, source_order_id, phone, send_after, attempt_count, due_at "
                 "FROM customer_sms_queue "
                 "WHERE status = 'pending' AND send_after <= ? AND attempt_count < ? "
+                "AND COALESCE(name_status, 'ok') != 'review' "
                 "ORDER BY COALESCE(due_at, send_after), send_after LIMIT ?",
                 (now.astimezone(timezone.utc).isoformat(), max_attempts, limit),
             ).fetchall()
@@ -934,7 +1071,8 @@ class Repository:
         batch - they wait for the next button press."""
         with self._connect() as conn:
             cur = conn.execute(
-                "UPDATE customer_sms_queue SET batch_id = ? WHERE status = 'pending'",
+                "UPDATE customer_sms_queue SET batch_id = ? WHERE status = 'pending' "
+                "AND COALESCE(name_status, 'ok') != 'review'",
                 (batch_id,),
             )
             return cur.rowcount
@@ -998,12 +1136,14 @@ class Repository:
             )
 
     # --- manual batch: preview / staleness / status / retry ---------------
-    def count_stale_pending_customer_sms(self, cutoff: datetime) -> int:
-        """Pending rows whose original due time is older than `cutoff`."""
+    def count_stale_pending_customer_sms(self, cutoff: datetime, exclude_review: bool = False) -> int:
+        """Pending rows whose original due time is older than `cutoff`
+        (exclude_review: not counting rows still waiting for a name approval)."""
+        extra = " AND COALESCE(name_status, 'ok') != 'review'" if exclude_review else ""
         with self._connect() as conn:
             return conn.execute(
                 "SELECT COUNT(*) FROM customer_sms_queue WHERE status = 'pending' "
-                "AND COALESCE(due_at, send_after) < ?",
+                "AND COALESCE(due_at, send_after) < ?" + extra,
                 (cutoff.astimezone(timezone.utc).isoformat(),),
             ).fetchone()[0]
 
@@ -1040,7 +1180,7 @@ class Repository:
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT platform, source_order_id, phone FROM customer_sms_queue "
-                "WHERE status = 'pending' "
+                "WHERE status = 'pending' AND COALESCE(name_status, 'ok') != 'review' "
                 "ORDER BY COALESCE(due_at, send_after), send_after LIMIT ?",
                 (limit,),
             ).fetchall()
@@ -1102,7 +1242,8 @@ class Repository:
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT COUNT(*) FROM customer_sms_queue "
-                "WHERE status = 'pending' AND send_after <= ?",
+                "WHERE status = 'pending' AND send_after <= ? "
+                "AND COALESCE(name_status, 'ok') != 'review'",
                 (before.astimezone(timezone.utc).isoformat(),),
             ).fetchone()
         return int(row[0])
@@ -1346,4 +1487,4 @@ class Repository:
 
         with self._connect() as conn:
             rows = conn.execute(query, params).fetchall()
-        return [NewStageDeal(*row) for row in rows]
+        return [NewStageDeal(*row) for row in rows]

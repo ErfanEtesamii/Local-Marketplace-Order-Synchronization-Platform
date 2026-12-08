@@ -46,21 +46,34 @@ from math import ceil
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 
-from src.customer_sms import MESSAGE_TEXT, CustomerSmsError, CustomerSmsNotifier, build_message
+from src.customer_sms import (
+    MESSAGE_TEXT, CustomerSmsError, CustomerSmsNotifier, build_message, clean_full_name, display_phone,
+    first_name_of, normalize_iran_mobile,
+)
 from src.db.repository import Repository
 from src.logger import get_logger
 
 log = get_logger(__name__)
 
-BUTTON_TEXT = "📨 ارسال پیامک مشتریان"
+BUTTON_SMS1 = "1️⃣ پیامک اول"
+BUTTON_SMS2 = "2️⃣ پیامک دوم"
+BUTTON_SEND2 = "📨 ارسال پیامک دوم"
+BUTTON_NAMES = "✅ تأیید اسم‌ها"
+BUTTON_BACK_PANEL = "🔙 بازگشت به پنل پیامکی"
+BUTTON_TEXT = "📨 ارسال پیامک اول"
 BUTTON_PANEL = "📱 پنل پیامکی"
 BUTTON_TEST = "🧪 ارسال تست"
 BUTTON_CLEAR = "🗑 خالی کردن صف"
+BUTTON_EDIT = "✏️ بررسی و ویرایش گیرنده‌ها"
 BUTTON_BACK = "🔙 بازگشت به منوی اصلی"
 BUTTON_STATUS = "📊 وضعیت صف پیامک"
 BUTTON_RETRY = "🔁 ارسال مجدد تأییدنشده‌ها"
 CALLBACK_PREFIX = "sms:"
 
+_EDIT_KEY = "sms_edit:"
+_EDIT_PAGE = 8
+_NAMES_PAGE = 6
+_EDIT_WAIT = timedelta(minutes=30)
 _STATE_KEY = "sms_batch_state"
 _IP_KEY = "sms_gateway_ip"
 _MENU_KEY = "sms_menu_v3:"
@@ -174,13 +187,37 @@ class SmsBatchController:
 
     @staticmethod
     def panel_keyboard() -> dict:
-        """The SMS panel: the three buttons + a way back to the main menu."""
+        """The SMS panel's first screen: one entry per message (پیامک اول /
+        پیامک دوم) + a way back to the main menu."""
+        return {
+            "keyboard": [
+                [{"text": BUTTON_SMS1}, {"text": BUTTON_SMS2}],
+                [{"text": BUTTON_BACK}],
+            ],
+            "resize_keyboard": True,
+        }
+
+    @staticmethod
+    def sms1_keyboard() -> dict:
+        """پیامک اول (order registered): send, name approval, review, queue tools."""
         return {
             "keyboard": [
                 [{"text": BUTTON_TEXT}],
+                [{"text": BUTTON_NAMES}, {"text": BUTTON_EDIT}],
                 [{"text": BUTTON_STATUS}, {"text": BUTTON_RETRY}],
                 [{"text": BUTTON_TEST}, {"text": BUTTON_CLEAR}],
-                [{"text": BUTTON_BACK}],
+                [{"text": BUTTON_BACK_PANEL}],
+            ],
+            "resize_keyboard": True,
+        }
+
+    @staticmethod
+    def sms2_keyboard() -> dict:
+        """پیامک دوم: only the (not yet active) send button for now."""
+        return {
+            "keyboard": [
+                [{"text": BUTTON_SEND2}],
+                [{"text": BUTTON_BACK_PANEL}],
             ],
             "resize_keyboard": True,
         }
@@ -224,9 +261,9 @@ class SmsBatchController:
         h = self._max_age_hours()
         return now - timedelta(hours=h) if h else None
 
-    def _stale_count(self, repo: Repository, now: datetime) -> int:
+    def _stale_count(self, repo: Repository, now: datetime, exclude_review: bool = False) -> int:
         cutoff = self._stale_cutoff(now)
-        return repo.count_stale_pending_customer_sms(cutoff) if cutoff else 0
+        return repo.count_stale_pending_customer_sms(cutoff, exclude_review) if cutoff else 0
 
     def _skip_stale(self, repo: Repository, now: datetime) -> int:
         cutoff = self._stale_cutoff(now)
@@ -309,13 +346,30 @@ class SmsBatchController:
         if not self.is_operator(chat_id) and chat_id != self.ip_chat():
             return False
         with self._lock:
-            if text in (BUTTON_PANEL, BUTTON_BACK, BUTTON_TEXT, BUTTON_STATUS, BUTTON_RETRY, BUTTON_TEST, BUTTON_CLEAR):
+            if text in (BUTTON_PANEL, BUTTON_BACK, BUTTON_EDIT, BUTTON_TEXT, BUTTON_STATUS, BUTTON_RETRY, BUTTON_TEST,
+                        BUTTON_CLEAR, BUTTON_SMS1, BUTTON_SMS2, BUTTON_SEND2, BUTTON_NAMES, BUTTON_BACK_PANEL):
                 if not self.is_operator(chat_id):
                     return False
-                if text == BUTTON_PANEL:
-                    self._say(chat_id, "📱 پنل پیامکی مشتریان:", self.panel_keyboard())
+                if text in (BUTTON_PANEL, BUTTON_BACK_PANEL):
+                    self._say(chat_id, "📱 پنل پیامکی مشتریان:\nپیامک اول یا پیامک دوم را انتخاب کنید.", self.panel_keyboard())
+                elif text == BUTTON_SMS1:
+                    review = repo.count_review_customer_sms()
+                    note = f"\n⏸ {review} اسم منتظر تأیید است (دکمهٔ «{BUTTON_NAMES}»)." if review else ""
+                    self._say(chat_id, "1️⃣ پیامک اول (ثبت سفارش):" + note, self.sms1_keyboard())
+                elif text == BUTTON_SMS2:
+                    self._say(chat_id, "2️⃣ پیامک دوم:", self.sms2_keyboard())
+                elif text == BUTTON_SEND2:
+                    self._say(
+                        chat_id,
+                        "ℹ️ متن و زمان ارسال پیامک دوم هنوز تعریف نشده؛ این دکمه بعد از مشخص شدن متن فعال می‌شود. "
+                        "فعلاً چیزی ارسال نمی‌شود.",
+                    )
+                elif text == BUTTON_NAMES:
+                    self._names_list(chat_id, repo, 0)
                 elif text == BUTTON_BACK:
                     self._say(chat_id, "منوی اصلی:", self._tg._reply_keyboard_for(chat_id))
+                elif text == BUTTON_EDIT:
+                    self._edit_list(chat_id, repo, 0)
                 elif text == BUTTON_TEXT:
                     self._request(chat_id, repo)
                 elif text == BUTTON_STATUS:
@@ -326,6 +380,10 @@ class SmsBatchController:
                     self._clear_request(chat_id, repo)
                 else:
                     self._retry_request(chat_id, repo)
+                if text not in (BUTTON_EDIT, BUTTON_NAMES):
+                    repo.set_report_marker(f"{_EDIT_KEY}{chat_id}", "")  # leaving edit mode
+                return True
+            if self.is_operator(chat_id) and self._edit_answer(chat_id, text, repo):
                 return True
             state = self._load(repo)
             if state and state.get("state") == "awaiting_ip":
@@ -351,6 +409,14 @@ class SmsBatchController:
             return True  # swallow: not allowed
         action = data[len(CALLBACK_PREFIX):]
         with self._lock:
+            if action.startswith(("ep:", "ee:")) or action == "ex":
+                if self.is_operator(chat_id):
+                    self._edit_callback(chat_id, action, repo)
+                return True
+            if action.startswith(("np:", "nok:", "nall:")):
+                if self.is_operator(chat_id):
+                    self._names_callback(chat_id, action, repo)
+                return True
             if action in ("retry", "retrycancel"):
                 if self.is_operator(chat_id):
                     self._retry_answer(chat_id, repo, action == "retry")
@@ -407,12 +473,20 @@ class SmsBatchController:
         if _settings.dry_run or os.getenv("CUSTOMER_SMS_DRY_RUN", "false").strip().lower() == "true":
             self._say(chat_id, "⚠️ حالت آزمایشی (DRY_RUN) روشن است؛ چیزی ارسال نمی‌شود.")
             return
-        pending = repo.count_pending_customer_sms()
-        if pending == 0:
+        pending_all = repo.count_pending_customer_sms()
+        if pending_all == 0:
             self._say(chat_id, "📭 صف خالی است؛ پیامکی برای ارسال نیست.")
             return
+        review = repo.count_review_customer_sms()
+        pending = pending_all - review          # names awaiting approval are held back
+        if pending == 0:
+            self._say(
+                chat_id,
+                f"⏸ همهٔ {review} پیام صف منتظر تأیید اسم هستند. اول «{BUTTON_NAMES}» را بزنید.",
+            )
+            return
         now = self._now()
-        stale = self._stale_count(repo, now)
+        stale = self._stale_count(repo, now, exclude_review=True)
         if pending - stale <= 0:
             skipped = self._skip_stale(repo, now)
             self._say(
@@ -432,6 +506,7 @@ class SmsBatchController:
             "requested_at": now.isoformat(),
             "pending": pending - stale,
             "stale": stale,
+            "review": review,
             "override_quiet": False,
         }
         if self._confirm_enabled() or quiet:
@@ -455,6 +530,12 @@ class SmsBatchController:
                 phone = str(phone)
                 masked = f"{phone[:4]}***{phone[-3:]}" if len(phone) >= 8 else phone
                 lines.append(f"• {platform} {order_id} — {masked}")
+        review_now = repo.count_review_customer_sms()
+        if review_now:
+            lines.append(
+                f"\n⏸ {review_now} پیام چون اسمشان هنوز تأیید نشده در این دسته نمی‌رود "
+                f"(دکمهٔ «{BUTTON_NAMES}»)."
+            )
         if state.get("stale"):
             lines.append(
                 f"\n⏭ {state['stale']} پیام قدیمی‌تر از {self._max_age_hours()} ساعت است و ارسال نمی‌شود."
@@ -468,6 +549,8 @@ class SmsBatchController:
         lines.append("\n(سفارش‌های لغو، ارسال‌شده یا تحویل‌شده هنگام ارسال خودکار رد می‌شوند.)")
         go = "⚠️ با این حال شروع کن" if quiet else "✅ شروع ارسال"
         kb = {"inline_keyboard": [
+            [{"text": "✏️ بررسی و ویرایش گیرنده‌ها", "callback_data": f"{CALLBACK_PREFIX}ep:0"}],
+        ] + ([[{"text": f"✅ تأیید اسم‌ها ({review_now})", "callback_data": f"{CALLBACK_PREFIX}np:0"}]] if review_now else []) + [
             [{"text": go, "callback_data": f"{CALLBACK_PREFIX}go"}],
             [{"text": "❌ لغو", "callback_data": f"{CALLBACK_PREFIX}cancel"}],
         ]}
@@ -557,6 +640,174 @@ class SmsBatchController:
     # ------------------------------------------------------------------
     # Status / retry buttons
     # ------------------------------------------------------------------
+    # ------------------------------------------------------------------
+    # Review / edit recipients (name + phone) before sending
+    # ------------------------------------------------------------------
+    def _edit_list(self, chat_id, repo: Repository, page: int) -> None:
+        total = repo.count_pending_customer_sms()
+        if total == 0:
+            self._say(chat_id, "📭 صف خالی است؛ گیرنده‌ای برای بررسی نیست.")
+            return
+        pages = max(1, ceil(total / _EDIT_PAGE))
+        page = min(max(page, 0), pages - 1)
+        rows = repo.list_pending_customer_sms_recipients(page * _EDIT_PAGE, _EDIT_PAGE)
+        lines = [f"📋 گیرندگان صف ({total} نفر) - صفحه {page + 1} از {pages}",
+                 "اگر اسم یا شماره‌ای اشتباه است، دکمهٔ ✏️ همان ردیف را بزنید.\n"]
+        buttons = []
+        for i, (rowid, platform, order_id, phone, name, first) in enumerate(rows, start=page * _EDIT_PAGE + 1):
+            shown = name or "— (اسم ثبت نشده)"
+            lines.append(f"{i}. {shown}\n    📱 {display_phone(phone)}  ({platform} {order_id})")
+            buttons.append([{"text": f"✏️ {i}. {shown[:24]}", "callback_data": f"{CALLBACK_PREFIX}ee:{rowid}"}])
+        nav = []
+        if page > 0:
+            nav.append({"text": "◀️ قبلی", "callback_data": f"{CALLBACK_PREFIX}ep:{page - 1}"})
+        if page < pages - 1:
+            nav.append({"text": "بعدی ▶️", "callback_data": f"{CALLBACK_PREFIX}ep:{page + 1}"})
+        if nav:
+            buttons.append(nav)
+        self._say(chat_id, "\n".join(lines), {"inline_keyboard": buttons})
+
+    def _edit_callback(self, chat_id, action: str, repo: Repository) -> None:
+        if action == "ex":
+            repo.set_report_marker(f"{_EDIT_KEY}{chat_id}", "")
+            self._say(chat_id, "ویرایش لغو شد.")
+            return
+        kind, _, arg = action.partition(":")
+        if not arg.lstrip("-").isdigit():
+            return
+        if kind == "ep":
+            self._edit_list(chat_id, repo, int(arg))
+            return
+        row = repo.get_customer_sms_recipient(int(arg))
+        if row is None or row[6] != "pending":
+            self._say(chat_id, "این پیام دیگر در صف نیست (ارسال یا رد شده)؛ قابل ویرایش نیست.")
+            return
+        rowid, platform, order_id, phone, name, _first, _status = row
+        repo.set_report_marker(
+            f"{_EDIT_KEY}{chat_id}",
+            json.dumps({"rowid": rowid, "at": self._now().isoformat()}),
+        )
+        self._say(
+            chat_id,
+            f"✏️ ویرایش گیرنده ({platform} {order_id})\n"
+            f"اسم فعلی: {name or '—'}\nشمارهٔ فعلی: {display_phone(phone)}\n\n"
+            "اسم و فامیل جدید یا شمارهٔ جدید را بنویسید و بفرستید.\n"
+            "• فقط اسم → اسم عوض می‌شود\n• فقط شماره (مثل 09121234567) → شماره عوض می‌شود\n"
+            "• هر دو → در دو خط جدا\n"
+            "پیام با اسم کوچک ارسال می‌شود (مثلاً «جواد جان،»).",
+            {"inline_keyboard": [[{"text": "❌ انصراف", "callback_data": f"{CALLBACK_PREFIX}ex"}]]},
+        )
+
+    def _edit_answer(self, chat_id, text: str, repo: Repository) -> bool:
+        """True if `text` was the answer to a pending edit prompt."""
+        raw = repo.get_report_marker(f"{_EDIT_KEY}{chat_id}")
+        if not raw:
+            return False
+        try:
+            info = json.loads(raw)
+            started = datetime.fromisoformat(info["at"])
+            rowid = int(info["rowid"])
+        except (ValueError, KeyError, TypeError):
+            repo.set_report_marker(f"{_EDIT_KEY}{chat_id}", "")
+            return False
+        text = (text or "").strip()
+        if text.startswith("/") or self._now() - started > _EDIT_WAIT:
+            repo.set_report_marker(f"{_EDIT_KEY}{chat_id}", "")
+            return False
+        name = phone = None
+        for line in [ln.strip() for ln in text.splitlines() if ln.strip()]:
+            digits = line.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
+            if sum(ch.isdigit() for ch in digits) >= 7:
+                phone = normalize_iran_mobile(digits)
+                if phone is None:
+                    self._say(chat_id, "⚠️ این شماره معتبر نیست؛ شمارهٔ موبایل ۱۱ رقمی (مثل 09121234567) بفرستید.")
+                    return True
+            else:
+                clean = clean_full_name(line)
+                if not clean or any(ch.isdigit() for ch in clean) or len(clean) < 2 or first_name_of(clean) is None:
+                    self._say(chat_id, "⚠️ اسم معتبر نیست؛ فقط حروف (مثلاً «جواد رضایی») بفرستید.")
+                    return True
+                name = clean
+        if name is None and phone is None:
+            return False
+        ok = repo.update_customer_sms_recipient(
+            rowid, phone=phone, customer_name=name,
+            first_name=first_name_of(name) if name else None,
+        )
+        repo.set_report_marker(f"{_EDIT_KEY}{chat_id}", "")
+        if not ok:
+            self._say(chat_id, "این پیام دیگر در صف نیست؛ تغییری اعمال نشد.")
+            return True
+        if name:
+            # An operator typed this name: it counts as approved, and the
+            # Latin original -> Persian first name is remembered for next time.
+            original = repo.get_customer_sms_name_original(rowid)
+            if original:
+                repo.remember_name_fix(original, first_name_of(name))
+            repo.mark_customer_sms_name_ok(rowid)
+        row = repo.get_customer_sms_recipient(rowid)
+        self._say(
+            chat_id,
+            f"✅ ذخیره شد: {row[4] or '—'} — {display_phone(row[3])}",
+            {"inline_keyboard": [[{"text": "📋 برگشت به لیست", "callback_data": f"{CALLBACK_PREFIX}ep:0"}]]},
+        )
+        return True
+
+    # ------------------------------------------------------------------
+    # Name approval (names we transliterated from Latin letters)
+    # ------------------------------------------------------------------
+    def _names_list(self, chat_id, repo: Repository, page: int) -> None:
+        total = repo.count_review_customer_sms()
+        if total == 0:
+            self._say(chat_id, "✅ اسمی منتظر تأیید نیست.")
+            return
+        pages = max(1, ceil(total / _NAMES_PAGE))
+        page = min(max(page, 0), pages - 1)
+        rows = repo.list_review_customer_sms(page * _NAMES_PAGE, _NAMES_PAGE)
+        lines = [
+            f"✅ اسم‌های منتظر تأیید ({total} مورد) - صفحه {page + 1} از {pages}",
+            "اسمی که مشتری با حروف انگلیسی نوشته و ما به فارسی برگردانده‌ایم. "
+            "درست است؟ «✅» را بزنید؛ اشتباه است؟ «✏️» و اسم درست را بفرستید.",
+            "تا تأیید نشود، پیامک آن مشتری ارسال نمی‌شود. اسم تأییدشده برای دفعهٔ بعد یادآوری می‌شود.\n",
+        ]
+        buttons = []
+        for i, (rowid, platform, order_id, _phone, name, first, original) in enumerate(rows, start=page * _NAMES_PAGE + 1):
+            lines.append(f"{i}. {original or '—'}  ←  {name or '—'}\n    ({platform} {order_id})")
+            shown = (first or name or "?")[:14]
+            buttons.append([
+                {"text": f"✅ {i}. {shown}", "callback_data": f"{CALLBACK_PREFIX}nok:{rowid}"},
+                {"text": f"✏️ {i}", "callback_data": f"{CALLBACK_PREFIX}ee:{rowid}"},
+            ])
+        buttons.append([{"text": "✅ تأیید همهٔ این صفحه", "callback_data": f"{CALLBACK_PREFIX}nall:{page}"}])
+        nav = []
+        if page > 0:
+            nav.append({"text": "◀️ قبلی", "callback_data": f"{CALLBACK_PREFIX}np:{page - 1}"})
+        if page < pages - 1:
+            nav.append({"text": "بعدی ▶️", "callback_data": f"{CALLBACK_PREFIX}np:{page + 1}"})
+        if nav:
+            buttons.append(nav)
+        self._say(chat_id, "\n".join(lines), {"inline_keyboard": buttons})
+
+    def _names_callback(self, chat_id, action: str, repo: Repository) -> None:
+        kind, _, arg = action.partition(":")
+        if not arg.lstrip("-").isdigit():
+            return
+        n = int(arg)
+        if kind == "np":
+            self._names_list(chat_id, repo, n)
+        elif kind == "nok":
+            if repo.approve_customer_sms_name(n):
+                self._say(chat_id, "✅ اسم تأیید شد.")
+            else:
+                self._say(chat_id, "این پیام دیگر در صف نیست.")
+            self._names_list(chat_id, repo, 0)
+        elif kind == "nall":
+            done = 0
+            for rowid, *_rest in repo.list_review_customer_sms(n * _NAMES_PAGE, _NAMES_PAGE):
+                done += 1 if repo.approve_customer_sms_name(rowid) else 0
+            self._say(chat_id, f"✅ {done} اسم تأیید شد.")
+            self._names_list(chat_id, repo, 0)
+
     def _status(self, chat_id, repo: Repository) -> None:
         now = self._now()
         by = repo.count_customer_sms_by_status()
@@ -564,6 +815,9 @@ class SmsBatchController:
         stale = self._stale_count(repo, now)
         lines = ["📊 وضعیت صف پیامک مشتریان"]
         lines.append(f"📥 در صف: {pending}" + (f" (قدیمی و ردشدنی: {stale})" if stale else ""))
+        review = repo.count_review_customer_sms()
+        if review:
+            lines.append(f"⏸ منتظر تأیید اسم: {review}")
         lines.append(f"⏳ تأییدنشده توسط گوشی: {by.get('accepted', 0)}")
         lines.append(f"✅ ارسال‌شده در ۲۴ ساعت اخیر: {repo.count_customer_sms_sent_since(now - timedelta(hours=24))}")
         lines.append(f"❌ ناموفق: {by.get('failed', 0)}")

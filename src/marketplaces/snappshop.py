@@ -124,7 +124,7 @@ import httpx
 
 from src.config import SnappShopConfig, settings
 from src.currency import to_rial
-from src.finglish import persianize_name
+from src.finglish import is_latin_name, persianize_name
 from src.http_utils import default_retry, raise_for_status_with_body
 from src.logger import get_logger
 from src.marketplaces.base import MarketplaceAdapter, NormalizedOrder, OrderItem
@@ -137,6 +137,9 @@ _EMPTY_IDS = {"", "0", "none", "null"}
 _TITLE_KEYS = ("title", "name", "product_title", "product_name", "title_fa", "name_fa")
 _ID_KEYS = ("id", "product_number", "parent_product_number", "vendor_product_info_id", "inventory_product_id", "sku")
 _TITLE_CACHE_TTL_S = 600
+_TITLE_RETRY_TTL_S = 60          # incomplete catalog load -> try again soon
+_TITLE_PAGE_PAUSE_S = 0.4       # stay under the vendor API rate limit (429)
+_TITLE_429_WAIT_S = 6.0
 _MAX_PRODUCT_PAGES = 100
 
 
@@ -313,6 +316,7 @@ class SnappShopAdapter(MarketplaceAdapter):
             # since Didar's Contact model doesn't have a matching field
             # either.
             customer_full_name=persianize_name(full_name),
+            customer_name_original=(full_name if is_latin_name(full_name) else None),
             customer_mobile=customer.get("phone"),
             customer_address=customer_address,
             ship_time=_parse_date(pickup_start) if pickup_start else None,
@@ -338,14 +342,19 @@ class SnappShopAdapter(MarketplaceAdapter):
             return cache
         titles: dict[str, str] = {}
         seen_first: str | None = None
+        complete = False
         try:
             for page in range(1, _MAX_PRODUCT_PAGES + 1):
-                payload = self._get(f"/vendors/{self._config.vendor_id}/products", params={"page": page})
+                if page > 1:
+                    time.sleep(_TITLE_PAGE_PAUSE_S)
+                payload = self._get_catalog_page(page)
                 rows = payload.get("data", []) if isinstance(payload, dict) else []
                 if not rows:
+                    complete = True
                     break
                 marker = str(rows[0].get("id") or rows[0].get("product_number"))
                 if marker == seen_first:
+                    complete = True
                     break  # API ignored the page param - avoid looping forever
                 seen_first = seen_first or marker
                 for row in rows:
@@ -357,13 +366,39 @@ class SnappShopAdapter(MarketplaceAdapter):
                         if key:
                             titles.setdefault(key, title)
                 if len(rows) < 20:
+                    complete = True
                     break
         except Exception:
             log.warning("snappshop: could not load product titles for item naming", exc_info=True)
+        if not complete and cache:
+            # A partial load (e.g. rate-limited at page 49) must not hide
+            # titles we already knew: keep the old ones, overlay the new.
+            merged = dict(cache)
+            merged.update(titles)
+            titles = merged
         if not titles:
             log.warning("snappshop: product catalog gave no usable titles - items will fall back to id-based names")
-        self._title_cache, self._title_cache_at = titles, now
+        # Incomplete -> short TTL so the next poll retries instead of
+        # serving a half catalog for 10 minutes.
+        self._title_cache, self._title_cache_at = titles, now - (
+            0 if complete else (_TITLE_CACHE_TTL_S - _TITLE_RETRY_TTL_S)
+        )
         return titles
+
+    def _get_catalog_page(self, page: int) -> dict:
+        """One catalog page; a 429 waits and retries (the catalog is ~50+ pages)."""
+        import time
+        last: Exception | None = None
+        for _ in range(3):
+            try:
+                return self._get(f"/vendors/{self._config.vendor_id}/products", params={"page": page})
+            except Exception as exc:  # noqa: BLE001
+                if "429" not in str(exc):
+                    raise
+                last = exc
+                time.sleep(_TITLE_429_WAIT_S)
+        assert last is not None
+        raise last
 
     def _lookup_title(self, item: dict) -> str:
         titles = self._load_product_titles()
@@ -463,4 +498,4 @@ def _parse_date(value: str | None) -> datetime:
         # documented/observed offset-aware timestamps.
         return dt if dt.tzinfo else dt.replace(tzinfo=_SNAPP_NAIVE_TZ).astimezone(timezone.utc)
     except ValueError:
-        return datetime.now(timezone.utc)
+        return datetime.now(timezone.utc)

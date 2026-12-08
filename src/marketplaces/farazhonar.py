@@ -56,7 +56,7 @@ import httpx
 
 from src.config import FarazHonarConfig, settings
 from src.currency import to_rial
-from src.finglish import persianize_name
+from src.finglish import is_latin_name, persianize_name
 from src.http_utils import default_retry, raise_for_status_with_body
 from src.logger import get_logger
 from src.marketplaces.base import MarketplaceAdapter, NormalizedOrder, OrderItem
@@ -205,6 +205,7 @@ class FarazHonarAdapter(MarketplaceAdapter):
         # English keyboard layout (e.g. "mohammad ahmadi" instead of
         # "محمد احمدی") - convert that back to Persian before it reaches
         # Didar. See src/finglish.py for how/why this is approximate.
+        name_original = full_name if is_latin_name(full_name) else None
         full_name = persianize_name(full_name)
 
         # Full billing address (client request, 2026-09: a new Didar
@@ -305,6 +306,7 @@ class FarazHonarAdapter(MarketplaceAdapter):
             status=str(raw.get("status", "unknown")),
             items=items,
             customer_full_name=full_name,
+            customer_name_original=name_original,
             customer_mobile=billing.get("phone") or None,
             customer_email=billing.get("email") or None,
             customer_address=address,
@@ -340,4 +342,4 @@ def _parse_date(value: str | None) -> datetime:
         # WooCommerce's _gmt fields are UTC but come without a "Z"/offset suffix.
         return datetime.fromisoformat(value).replace(tzinfo=timezone.utc)
     except ValueError:
-        return datetime.now(timezone.utc)
+        return datetime.now(timezone.utc)
