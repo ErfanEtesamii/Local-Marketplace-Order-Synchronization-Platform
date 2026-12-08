@@ -1145,7 +1145,7 @@ def test_demo_shows_the_exact_text_and_how_to_write_it_then_sends_the_real_forma
     assert ctl.handle_message(BOSS, "09121234567\nجواد رضایی", repo)
     body = _payloads_text(cloud)[0]
     assert body["phoneNumbers"] == ["+989121234567"]
-    assert body["textMessage"]["text"].startswith("جواد جان،")   # same format the customers get
+    assert body["textMessage"]["text"].startswith("جواد جان ")   # same format the customers get
     assert repo.count_pending_customer_sms() == 2
 
 
@@ -1162,7 +1162,7 @@ def test_demo_without_a_name_uses_the_generic_greeting_and_bad_input_is_explaine
     assert ctl.handle_message(BOSS, "0912", repo)                  # short number is not a phone -> treated as name
     assert cloud.call_count == 0
     assert ctl.handle_message(BOSS, "09121234567", repo)
-    assert _payloads_text(cloud)[0]["textMessage"]["text"].startswith("دوست جان،")
+    assert _payloads_text(cloud)[0]["textMessage"]["text"].startswith("دوست جان ")
 
 
 @respx.mock
@@ -1245,4 +1245,4 @@ def test_released_message_is_sent_as_dost_jan(repo, world, monkeypatch):
     for i in range(0, 20):
         ctl.tick(repo, datetime.now(timezone.utc) + timedelta(minutes=2, seconds=10 * i))
     assert cloud.call_count == 1
-    assert json.loads(cloud.calls[0].request.content)["textMessage"]["text"].startswith("دوست جان،")
+    assert json.loads(cloud.calls[0].request.content)["textMessage"]["text"].startswith("دوست جان ")

@@ -78,9 +78,9 @@ log = get_logger(__name__)
 # depending on tzdata being installed on the Windows host.
 _TEHRAN = timezone(timedelta(hours=3, minutes=30))
 
-# The text of پیامک ۱ (client request, 2026-12-01): "<first name> جان،" taken
-# from the order, then the fixed sentence and the site. Emoji-free on purpose,
-# but Persian still makes it a Unicode SMS, so the gateway sends it in parts.
+# The text of پیامک ۱ (client choice, 2026-12-08): "<first name> جان" taken
+# from the order, the fixed sentence with a 📦, then the site on its own line.
+# Persian + emoji make it a Unicode SMS, so the gateway sends it in parts.
 _NAME_FALLBACK = "دوست"
 _HONORIFICS = {"آقای", "اقای", "خانم", "جناب", "سرکار", "دکتر", "مهندس", "استاد", "حاج", "حاجی", "سید", "آقا", "اقا"}
 
@@ -124,7 +124,7 @@ def display_phone(phone: str | None) -> str:
 
 def build_message(first_name: str | None) -> str:
     """The پیامک ۱ text for one customer (see first_name_of)."""
-    return f"{first_name or _NAME_FALLBACK} جان،\nسفارشت در فراز هنر ثبت و در حال پردازشه.\nfarazhonar.com"
+    return f"{first_name or _NAME_FALLBACK} جان سفارشت در فراز هنر ثبت و در حال پردازشه📦\nfarazhonar.com"
 
 
 # Sample text (no name known) - used by the admin test button.

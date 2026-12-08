@@ -644,9 +644,9 @@ from src.customer_sms import build_message, first_name_of
 
 def test_message_text_is_the_new_wording():
     assert build_message("جواد") == (
-        "جواد جان،\nسفارشت در فراز هنر ثبت و در حال پردازشه.\nfarazhonar.com"
+        "جواد جان سفارشت در فراز هنر ثبت و در حال پردازشه📦\nfarazhonar.com"
     )
-    assert build_message(None).startswith("دوست جان،")
+    assert build_message(None).startswith("دوست جان ")
 
 
 @pytest.mark.parametrize("full,expected", [
