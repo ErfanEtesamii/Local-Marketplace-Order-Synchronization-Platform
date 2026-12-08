@@ -59,6 +59,8 @@ BUTTON_SMS1 = "1️⃣ پیامک اول"
 BUTTON_SMS2 = "2️⃣ پیامک دوم"
 BUTTON_SEND2 = "📨 ارسال پیامک دوم"
 BUTTON_NAMES = "✅ تأیید اسم‌ها"
+BUTTON_DEMO1 = "🎬 دموی پیامک اول"
+BUTTON_DEMO2 = "🎬 دموی پیامک دوم"
 BUTTON_BACK_PANEL = "🔙 بازگشت به پنل پیامکی"
 BUTTON_TEXT = "📨 ارسال پیامک اول"
 BUTTON_PANEL = "📱 پنل پیامکی"
@@ -73,6 +75,8 @@ CALLBACK_PREFIX = "sms:"
 _EDIT_KEY = "sms_edit:"
 _EDIT_PAGE = 8
 _NAMES_PAGE = 6
+_DEMO_KEY = "sms_demo:"
+_DEMO_WAIT = timedelta(minutes=30)
 _EDIT_WAIT = timedelta(minutes=30)
 _STATE_KEY = "sms_batch_state"
 _IP_KEY = "sms_gateway_ip"
@@ -204,6 +208,7 @@ class SmsBatchController:
             "keyboard": [
                 [{"text": BUTTON_TEXT}],
                 [{"text": BUTTON_NAMES}, {"text": BUTTON_EDIT}],
+                [{"text": BUTTON_DEMO1}],
                 [{"text": BUTTON_STATUS}, {"text": BUTTON_RETRY}],
                 [{"text": BUTTON_TEST}, {"text": BUTTON_CLEAR}],
                 [{"text": BUTTON_BACK_PANEL}],
@@ -217,6 +222,7 @@ class SmsBatchController:
         return {
             "keyboard": [
                 [{"text": BUTTON_SEND2}],
+                [{"text": BUTTON_DEMO2}],
                 [{"text": BUTTON_BACK_PANEL}],
             ],
             "resize_keyboard": True,
@@ -347,7 +353,8 @@ class SmsBatchController:
             return False
         with self._lock:
             if text in (BUTTON_PANEL, BUTTON_BACK, BUTTON_EDIT, BUTTON_TEXT, BUTTON_STATUS, BUTTON_RETRY, BUTTON_TEST,
-                        BUTTON_CLEAR, BUTTON_SMS1, BUTTON_SMS2, BUTTON_SEND2, BUTTON_NAMES, BUTTON_BACK_PANEL):
+                        BUTTON_CLEAR, BUTTON_SMS1, BUTTON_SMS2, BUTTON_SEND2, BUTTON_NAMES, BUTTON_BACK_PANEL,
+                        BUTTON_DEMO1, BUTTON_DEMO2):
                 if not self.is_operator(chat_id):
                     return False
                 if text in (BUTTON_PANEL, BUTTON_BACK_PANEL):
@@ -366,6 +373,8 @@ class SmsBatchController:
                     )
                 elif text == BUTTON_NAMES:
                     self._names_list(chat_id, repo, 0)
+                elif text in (BUTTON_DEMO1, BUTTON_DEMO2):
+                    self._demo_start(chat_id, repo, 1 if text == BUTTON_DEMO1 else 2)
                 elif text == BUTTON_BACK:
                     self._say(chat_id, "منوی اصلی:", self._tg._reply_keyboard_for(chat_id))
                 elif text == BUTTON_EDIT:
@@ -382,6 +391,10 @@ class SmsBatchController:
                     self._retry_request(chat_id, repo)
                 if text not in (BUTTON_EDIT, BUTTON_NAMES):
                     repo.set_report_marker(f"{_EDIT_KEY}{chat_id}", "")  # leaving edit mode
+                if text not in (BUTTON_DEMO1, BUTTON_DEMO2):
+                    repo.set_report_marker(f"{_DEMO_KEY}{chat_id}", "")  # leaving demo mode
+                return True
+            if self.is_operator(chat_id) and self._demo_answer(chat_id, text, repo):
                 return True
             if self.is_operator(chat_id) and self._edit_answer(chat_id, text, repo):
                 return True
@@ -412,6 +425,10 @@ class SmsBatchController:
             if action.startswith(("ep:", "ee:")) or action == "ex":
                 if self.is_operator(chat_id):
                     self._edit_callback(chat_id, action, repo)
+                return True
+            if action == "dx" or action.startswith("demotest:"):
+                if self.is_operator(chat_id):
+                    self._demo_callback(chat_id, action, repo)
                 return True
             if action.startswith(("np:", "nok:", "nall:")):
                 if self.is_operator(chat_id):
@@ -855,24 +872,135 @@ class SmsBatchController:
         if _settings.dry_run or os.getenv("CUSTOMER_SMS_DRY_RUN", "false").strip().lower() == "true":
             self._say(chat_id, "⚠️ حالت آزمایشی (DRY_RUN) روشن است؛ چیزی ارسال نمی‌شود.")
             return
+        self._send_one(chat_id, repo, phone, "🧪 پیام آزمایشی سیستم سفارش‌ها (فرازهنر). نیازی به اقدام نیست.", "تست")
+
+    def _send_one(self, chat_id, repo: Repository, phone: str, text: str, label: str) -> bool:
+        """Send ONE message outside the queue (test / demo) through the same
+        route logic as a batch, and watch the phone's confirmation."""
         mode = self.route_mode()
         ip = repo.get_report_marker(_IP_KEY) if mode == "ask" else None
         route_state = {"ip": "" if mode == "cloud" or (mode == "ask" and not ip) else (ip or None)}
         self._apply_route(route_state)
         self._sms._local_down_until = None
         try:
-            route, gid = self._sms._send(
-                phone, "🧪 پیام آزمایشی سیستم سفارش‌ها (فرازهنر). نیازی به اقدام نیست.", self._now(), ttl=180
-            )
+            route, gid = self._sms._send(phone, text, self._now(), ttl=180)
         except CustomerSmsError as exc:
-            self._say(chat_id, f"❌ تست ارسال نشد: {exc}")
-            return
+            self._say(chat_id, f"❌ {label} ارسال نشد: {exc}")
+            return False
         finally:
             self._sms.local_url_override = None
             self._sms.local_disabled = False
-        self._say(chat_id, f"📤 پیام تست به گوشی داده شد ({route})؛ منتظر تأیید گوشی هستیم…")
+        self._say(chat_id, f"📤 پیام {label} به گوشی داده شد ({route})؛ منتظر تأیید گوشی هستیم…")
         if gid:
             self._start_watch(chat_id, route, gid)
+        return True
+
+    # ------------------------------------------------------------------
+    # Demo: the REAL customer text, sent to a number the operator chooses
+    # ------------------------------------------------------------------
+    def _demo_text(self, kind: int, first_name: str | None) -> str | None:
+        """The exact text a customer gets. پیامک دوم has no text yet -> None."""
+        return build_message(first_name) if kind == 1 else None
+
+    def _demo_ready(self, chat_id, repo: Repository) -> bool:
+        from src.customer_sms import settings as _settings
+        state = self._load(repo)
+        if state and state.get("state") == "running":
+            self._say(chat_id, "⏳ ارسال دسته در حال انجام است؛ بعد از پایانش دمو بفرستید.")
+            return False
+        if not self._sms.is_enabled():
+            self._say(chat_id, "⚠️ ارسال پیامک مشتری غیرفعال است.")
+            return False
+        if _settings.dry_run or os.getenv("CUSTOMER_SMS_DRY_RUN", "false").strip().lower() == "true":
+            self._say(chat_id, "⚠️ حالت آزمایشی (DRY_RUN) روشن است؛ چیزی ارسال نمی‌شود.")
+            return False
+        return True
+
+    def _demo_start(self, chat_id, repo: Repository, kind: int) -> None:
+        if kind == 2 or self._demo_text(kind, None) is None:
+            self._say(
+                chat_id,
+                "🎬 دموی پیامک دوم\nمتن پیامک دوم هنوز تعریف نشده؛ بعد از مشخص شدن متن، "
+                "این دکمه با همان روش دموی پیامک اول کار می‌کند. فعلاً چیزی ارسال نمی‌شود.",
+            )
+            return
+        sample = self._demo_text(kind, "جواد")
+        test_phone = os.getenv("CUSTOMER_SMS_TEST_PHONE", "").strip()
+        repo.set_report_marker(
+            f"{_DEMO_KEY}{chat_id}", json.dumps({"kind": kind, "at": self._now().isoformat()})
+        )
+        rows = []
+        if test_phone:
+            rows.append([{"text": f"📱 ارسال به شمارهٔ تست ({display_phone(test_phone)})",
+                          "callback_data": f"{CALLBACK_PREFIX}demotest:{kind}"}])
+        rows.append([{"text": "❌ انصراف", "callback_data": f"{CALLBACK_PREFIX}dx"}])
+        self._say(
+            chat_id,
+            "🎬 دموی پیامک اول\n"
+            "پیامی که مشتری می‌گیرد دقیقاً این است (نمونه با اسم «جواد»):\n"
+            "┄┄┄┄┄┄┄┄┄┄┄┄\n" + sample + "\n┄┄┄┄┄┄┄┄┄┄┄┄\n\n"
+            "برای ارسال دمو، همین‌جا بنویسید و بفرستید:\n"
+            "• شمارهٔ موبایل (لازم)  ← مثل: 09121234567\n"
+            "• اسم (اختیاری، در خط دوم) ← مثل: جواد رضایی\n\n"
+            "نمونهٔ کامل (دو خط):\n09121234567\nجواد رضایی\n\n"
+            "اگر اسم ننویسید، پیام با «دوست جان» می‌رود. "
+            "پیام واقعی از سیم‌کارت فراز هنر به همان شماره ارسال می‌شود (نه از صف مشتریان).",
+            {"inline_keyboard": rows},
+        )
+
+    def _demo_callback(self, chat_id, action: str, repo: Repository) -> None:
+        if action == "dx":
+            repo.set_report_marker(f"{_DEMO_KEY}{chat_id}", "")
+            self._say(chat_id, "دمو لغو شد.")
+            return
+        from src.customer_sms import normalize_iran_mobile
+        phone = normalize_iran_mobile(os.getenv("CUSTOMER_SMS_TEST_PHONE", ""))
+        if not phone or not self._demo_ready(chat_id, repo):
+            return
+        text = self._demo_text(1, None)
+        repo.set_report_marker(f"{_DEMO_KEY}{chat_id}", "")
+        self._send_one(chat_id, repo, phone, text, "دمو")
+
+    def _demo_answer(self, chat_id, text: str, repo: Repository) -> bool:
+        """True if `text` was the answer to a pending demo prompt."""
+        raw = repo.get_report_marker(f"{_DEMO_KEY}{chat_id}")
+        if not raw:
+            return False
+        try:
+            info = json.loads(raw)
+            started = datetime.fromisoformat(info["at"])
+            kind = int(info["kind"])
+        except (ValueError, KeyError, TypeError):
+            repo.set_report_marker(f"{_DEMO_KEY}{chat_id}", "")
+            return False
+        text = (text or "").strip()
+        if text.startswith("/") or self._now() - started > _DEMO_WAIT:
+            repo.set_report_marker(f"{_DEMO_KEY}{chat_id}", "")
+            return False
+        phone = name = None
+        for line in [ln.strip() for ln in text.splitlines() if ln.strip()]:
+            digits = line.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
+            if sum(ch.isdigit() for ch in digits) >= 7:
+                phone = normalize_iran_mobile(digits)
+                if phone is None:
+                    self._say(chat_id, "⚠️ شماره معتبر نیست؛ موبایل ۱۱ رقمی (مثل 09121234567) بفرستید.")
+                    return True
+            else:
+                clean = clean_full_name(line)
+                if not clean or any(ch.isdigit() for ch in clean) or first_name_of(clean) is None:
+                    self._say(chat_id, "⚠️ اسم معتبر نیست؛ فقط حروف (مثلاً «جواد رضایی») بفرستید.")
+                    return True
+                name = clean
+        if phone is None:
+            self._say(chat_id, "⚠️ شمارهٔ موبایل را هم بفرستید (خط اول)، مثل:\n09121234567\nجواد رضایی")
+            return True
+        if not self._demo_ready(chat_id, repo):
+            return True
+        body = self._demo_text(kind, first_name_of(name) if name else None)
+        repo.set_report_marker(f"{_DEMO_KEY}{chat_id}", "")
+        self._say(chat_id, f"🎬 ارسال دمو به {display_phone(phone)}:\n┄┄┄┄┄┄┄┄┄┄┄┄\n{body}\n┄┄┄┄┄┄┄┄┄┄┄┄")
+        self._send_one(chat_id, repo, phone, body, "دمو")
+        return True
 
     def _start_watch(self, chat_id, route: str, gid: str) -> None:
         threading.Thread(

@@ -16,7 +16,7 @@ from src.marketplaces.base import NormalizedOrder
 from src.sms_batch import (
     BUTTON_BACK, BUTTON_CLEAR, BUTTON_EDIT, BUTTON_PANEL, BUTTON_RETRY, BUTTON_STATUS, BUTTON_TEST,
     BUTTON_TEXT, BUTTON_SMS1, BUTTON_SMS2, BUTTON_SEND2, BUTTON_NAMES, BUTTON_BACK_PANEL,
-    SmsBatchController, parse_ip, parse_ip_checked,
+    BUTTON_DEMO1, BUTTON_DEMO2, SmsBatchController, parse_ip, parse_ip_checked,
 )
 
 PR, BOSS, OTHER = 222, 111, 999          # IP/PR account, second operator, stranger
@@ -147,10 +147,10 @@ def test_button_only_for_the_two_operators(world):
     panel = [b["text"] for row in ctl.panel_keyboard()["keyboard"] for b in row]
     assert panel == [BUTTON_SMS1, BUTTON_SMS2, BUTTON_BACK]
     sms1 = [b["text"] for row in ctl.sms1_keyboard()["keyboard"] for b in row]
-    assert sms1 == [BUTTON_TEXT, BUTTON_NAMES, BUTTON_EDIT, BUTTON_STATUS, BUTTON_RETRY, BUTTON_TEST,
+    assert sms1 == [BUTTON_TEXT, BUTTON_NAMES, BUTTON_EDIT, BUTTON_DEMO1, BUTTON_STATUS, BUTTON_RETRY, BUTTON_TEST,
                     BUTTON_CLEAR, BUTTON_BACK_PANEL]
     sms2 = [b["text"] for row in ctl.sms2_keyboard()["keyboard"] for b in row]
-    assert sms2 == [BUTTON_SEND2, BUTTON_BACK_PANEL]
+    assert sms2 == [BUTTON_SEND2, BUTTON_DEMO2, BUTTON_BACK_PANEL]
 
 
 def test_panel_button_opens_the_three_buttons_and_back_returns(repo, world):
@@ -1042,7 +1042,7 @@ def test_edit_list_pages_and_preview_has_the_edit_button(repo, world, monkeypatc
 def test_sms2_section_has_an_inactive_send_button(repo, world):
     tg, _, ctl, _ = world
     assert ctl.handle_message(BOSS, BUTTON_SMS2, repo)
-    assert [b["text"] for row in tg.sent[-1][2]["keyboard"] for b in row] == [BUTTON_SEND2, BUTTON_BACK_PANEL]
+    assert [b["text"] for row in tg.sent[-1][2]["keyboard"] for b in row] == [BUTTON_SEND2, BUTTON_DEMO2, BUTTON_BACK_PANEL]
     assert ctl.handle_message(BOSS, BUTTON_SEND2, repo)
     assert "تعریف نشده" in tg.sent[-1][1]
     assert repo.count_pending_customer_sms() == 0          # nothing was queued or sent
@@ -1122,3 +1122,79 @@ def test_auto_mode_queries_also_hold_back_unapproved_names(repo, world):
     later = T0 + timedelta(days=2)
     assert len(repo.get_due_customer_sms(later, 5, 10)) == 1      # only the approved/normal one
     assert repo.count_overdue_customer_sms(later) == 1            # no false "gateway down" alarm
+
+
+# ------------------------------------------------------------------ demo (real customer text, to a chosen number)
+def _payloads_text(route):
+    return [json.loads(c.request.content) for c in route.calls]
+
+
+@respx.mock
+def test_demo_shows_the_exact_text_and_how_to_write_it_then_sends_the_real_format(repo, world, monkeypatch):
+    tg, sms, ctl, _ = world
+    monkeypatch.setenv("CUSTOMER_SMS_ROUTE_MODE", "cloud")
+    cloud = respx.post(f"{CLOUD}/3rdparty/v1/messages").mock(
+        return_value=httpx.Response(202, json={"id": "d1", "state": "Pending"}))
+    ctl._start_watch = lambda *a: None
+    _enqueue(sms, repo, n=2)                                   # real customers stay untouched
+    assert ctl.handle_message(BOSS, BUTTON_DEMO1, repo)
+    guide = tg.to(BOSS)[-1]
+    assert "جواد جان" in guide and "farazhonar.com" in guide      # the exact customer text, with a sample name
+    assert "09121234567" in guide and "خط دوم" in guide            # how to write the demo
+    assert cloud.call_count == 0
+    assert ctl.handle_message(BOSS, "09121234567\nجواد رضایی", repo)
+    body = _payloads_text(cloud)[0]
+    assert body["phoneNumbers"] == ["+989121234567"]
+    assert body["textMessage"]["text"].startswith("جواد جان،")   # same format the customers get
+    assert repo.count_pending_customer_sms() == 2
+
+
+@respx.mock
+def test_demo_without_a_name_uses_the_generic_greeting_and_bad_input_is_explained(repo, world, monkeypatch):
+    tg, sms, ctl, _ = world
+    monkeypatch.setenv("CUSTOMER_SMS_ROUTE_MODE", "cloud")
+    cloud = respx.post(f"{CLOUD}/3rdparty/v1/messages").mock(
+        return_value=httpx.Response(202, json={"id": "d1", "state": "Pending"}))
+    ctl._start_watch = lambda *a: None
+    ctl.handle_message(BOSS, BUTTON_DEMO1, repo)
+    assert ctl.handle_message(BOSS, "جواد", repo)                  # name only -> asked for the number
+    assert "شمارهٔ موبایل" in tg.to(BOSS)[-1] and cloud.call_count == 0
+    assert ctl.handle_message(BOSS, "0912", repo)                  # short number is not a phone -> treated as name
+    assert cloud.call_count == 0
+    assert ctl.handle_message(BOSS, "09121234567", repo)
+    assert _payloads_text(cloud)[0]["textMessage"]["text"].startswith("دوست جان،")
+
+
+@respx.mock
+def test_demo_test_phone_button_cancel_and_strangers(repo, world, monkeypatch):
+    tg, sms, ctl, _ = world
+    monkeypatch.setenv("CUSTOMER_SMS_ROUTE_MODE", "cloud")
+    monkeypatch.setenv("CUSTOMER_SMS_TEST_PHONE", "09921190031")
+    cloud = respx.post(f"{CLOUD}/3rdparty/v1/messages").mock(
+        return_value=httpx.Response(202, json={"id": "d1", "state": "Pending"}))
+    ctl._start_watch = lambda *a: None
+    assert ctl.handle_message(OTHER, BUTTON_DEMO1, repo) is False
+    ctl.handle_message(BOSS, BUTTON_DEMO1, repo)
+    cbs = [b["callback_data"] for row in tg.sent[-1][2]["inline_keyboard"] for b in row]
+    assert "sms:demotest:1" in cbs and "sms:dx" in cbs
+    assert ctl.handle_callback(BOSS, "sms:demotest:1", repo)
+    assert _payloads_text(cloud)[0]["phoneNumbers"] == ["+989921190031"]
+    ctl.handle_message(BOSS, BUTTON_DEMO1, repo)
+    assert ctl.handle_callback(BOSS, "sms:dx", repo) and "لغو شد" in tg.to(BOSS)[-1]
+    assert ctl.handle_message(BOSS, "09121234567", repo) is False   # no pending demo any more
+    assert cloud.call_count == 1
+
+
+def test_demo2_button_exists_but_has_no_text_yet(repo, world):
+    tg, _, ctl, _ = world
+    assert ctl.handle_message(BOSS, BUTTON_DEMO2, repo)
+    assert "تعریف نشده" in tg.to(BOSS)[-1]
+    assert ctl.handle_message(BOSS, "09121234567", repo) is False   # nothing waits for input
+
+
+def test_demo_refuses_in_dry_run(repo, world, monkeypatch):
+    tg, _, ctl, _ = world
+    ctl.handle_message(BOSS, BUTTON_DEMO1, repo)
+    monkeypatch.setenv("CUSTOMER_SMS_DRY_RUN", "true")
+    assert ctl.handle_message(BOSS, "09121234567", repo)
+    assert "DRY_RUN" in tg.to(BOSS)[-1]
