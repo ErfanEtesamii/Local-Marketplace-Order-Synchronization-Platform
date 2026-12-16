@@ -338,55 +338,50 @@ def test_close_releases_the_client(monkeypatch):
 # Message text
 # ---------------------------------------------------------------------
 
-def test_format_message_is_four_compact_lines(monkeypatch):
+def test_format_message_head_items_and_origin(monkeypatch):
     notifier = ModirPayamakNotifier()
-    text = notifier._format_message("علی", _order(source="digikala", order_number="345678905"), 12)
+    text = notifier._format_message("علی", _order(source="snappshop", order_number="345678905"), 1)
 
-    assert text.split("\n") == ["⚡🔴 12-دیجی", "345678905", "Test Product", "تهران"]
-    assert "علی" not in text
+    assert text.split("\n") == ["1.اسنپ", "Test Product × 1️⃣", "تهران"]
+    assert "علی" not in text and "345678905" not in text
 
 
-def test_format_message_platform_marks(monkeypatch):
+def test_format_message_platform_names_and_missing_seq(monkeypatch):
     notifier = ModirPayamakNotifier()
-    assert notifier._format_message("x", _order(source="snappshop"), 3).startswith("⚡🟢 3-اسنپ")
-    assert notifier._format_message("x", _order(source="basalam"), 1).startswith("⚡ 1-باسلام")
-    assert notifier._format_message("x", _order(source="tapsishop"), 2).startswith("⚡ 2-تپسی")
-    assert notifier._format_message("x", _order(source="farazhonar"), 4).startswith("⚡ 4-سایت")
-    assert "basalam" not in notifier._format_message("x", _order(source="basalam"), 1)
+    assert notifier._format_message("x", _order(source="digikala"), 12).startswith("12.دیجی\n")
+    assert notifier._format_message("x", _order(source="basalam"), 1).startswith("1.باسلام\n")
+    assert notifier._format_message("x", _order(source="tapsishop"), 2).startswith("2.تپسی\n")
+    assert notifier._format_message("x", _order(source="farazhonar"), 4).startswith("4.سایت\n")
+    assert notifier._format_message("x", _order(source="an_unmapped_platform"), 1).startswith("1.an_unmapped_platform")
+    assert notifier._format_message("x", _order(), None).split("\n")[0] == "دیجی"
 
 
-def test_format_message_unmapped_platform_and_missing_seq(monkeypatch):
-    notifier = ModirPayamakNotifier()
-    assert "an_unmapped_platform" in notifier._format_message("x", _order(source="an_unmapped_platform"), 1)
-    assert notifier._format_message("x", _order(), None).split("\n")[0] == "⚡🔴 دیجی"
-
-
-def test_format_message_falls_back_to_source_order_id_and_keeps_digits_only(monkeypatch):
-    notifier = ModirPayamakNotifier()
-    assert notifier._format_message("x", _order(order_id="777", order_number=None), 1).split("\n")[1] == "777"
-    assert notifier._format_message("x", _order(order_number="DK-123456"), 1).split("\n")[1] == "123456"
-
-
-def test_format_message_short_title_and_extra_items(monkeypatch):
+def test_format_message_quantity_is_emoji_digits_one_line_per_item(monkeypatch):
     from src.marketplaces.base import OrderItem
     from dataclasses import replace
 
-    o = _order()
     items = [
-        OrderItem(sku="a", title="قندان نقلی خاتم | چند رنگ | گارانتی اصالت", quantity=1,
+        OrderItem(sku="a", title="قندان نقلی خاتم | چند رنگ | گارانتی اصالت", quantity=12,
                   unit_price=Decimal("1"), final_price=Decimal("1")),
-        OrderItem(sku="b", title="دوم", quantity=1, unit_price=Decimal("1"), final_price=Decimal("1")),
+        OrderItem(sku="b", title="دوم", quantity=3, unit_price=Decimal("1"), final_price=Decimal("1")),
     ]
-    text = ModirPayamakNotifier()._format_message("x", replace(o, items=items), 1)
-    assert text.split("\n")[2] == "قندان نقلی خاتم +1"
+    text = ModirPayamakNotifier()._format_message("x", replace(_order(source="snappshop"), items=items), 1)
+    assert text.split("\n") == ["1.اسنپ", "قندان نقلی خاتم × 1️⃣2️⃣", "دوم × 3️⃣", "تهران"]
+
+
+def test_format_message_without_items(monkeypatch):
+    from dataclasses import replace
+
+    text = ModirPayamakNotifier()._format_message("x", replace(_order(source="snappshop"), items=[]), 1)
+    assert text.split("\n") == ["1.اسنپ", "-", "تهران"]
 
 
 def test_format_message_origin_city_per_source_and_env(monkeypatch):
     notifier = ModirPayamakNotifier()
-    assert notifier._format_message("x", _order(source="snappshop"), 1).split("\n")[3] == "تهران"
-    assert notifier._format_message("x", _order(source="snappshop2"), 1).split("\n")[3] == "اصفهان"
+    assert notifier._format_message("x", _order(source="snappshop"), 1).split("\n")[-1] == "تهران"
+    assert notifier._format_message("x", _order(source="snappshop2"), 1).split("\n")[-1] == "اصفهان"
     monkeypatch.setenv("EXPRESS_SMS_ORIGIN_SNAPPSHOP", "اصفهان")
-    assert notifier._format_message("x", _order(source="snappshop"), 1).split("\n")[3] == "اصفهان"
+    assert notifier._format_message("x", _order(source="snappshop"), 1).split("\n")[-1] == "اصفهان"
 
 
 def test_count_express_alerts_today_counts_group(tmp_path):
@@ -1001,7 +996,7 @@ def test_retry_drains_each_queued_message_independently(monkeypatch, repo):
 
     def _respond(request):
         message = json.loads(request.content)["message"]
-        if stuck_order.source_order_id in message:
+        if "باسلام" in message:   # the SMS carries no order number any more
             return _error_send_response(message="still failing")
         return _ok_send_response()
 

@@ -1,5 +1,5 @@
 """
-Rehearsal of the compact express SMS ("⚡🔴 12-دیجی / شماره / کالا / شهر").
+Rehearsal of the compact express SMS ("1.اسنپ / کالا × تعداد / شهر").
 
 Sends a SAMPLE message (fake order, nothing is written to the database) to
 the configured express recipients whose NAME contains one of the --only

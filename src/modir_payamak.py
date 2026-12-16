@@ -157,16 +157,27 @@ def _origin_city(source: str) -> str:
     return (os.getenv("EXPRESS_SMS_ORIGIN") or "").strip() or "تهران"
 
 
-def _short_title(order: "NormalizedOrder") -> str:
-    items = [i for i in (order.items or []) if (i.title or "").strip()]
-    if not items:
-        return "-"
-    first = re.split(r"\s*[|｜]\s*", items[0].title.strip())[0].strip()
+_EMOJI_DIGITS = {ord(d): f"{d}\ufe0f\u20e3" for d in "0123456789"}   # 2 -> 2️⃣
+
+
+def _emoji_number(n: int) -> str:
+    return str(max(int(n), 0)).translate(_EMOJI_DIGITS)
+
+
+def _short_title(title: str) -> str:
+    first = re.split(r"\s*[|｜]\s*", (title or "").strip())[0].strip()
     if len(first) > _TITLE_MAX_CHARS:
         first = first[:_TITLE_MAX_CHARS].rsplit(" ", 1)[0] or first[:_TITLE_MAX_CHARS]
-    if len(items) > 1:
-        first += f" +{len(items) - 1}"
     return first
+
+
+def _item_lines(order: "NormalizedOrder") -> list[str]:
+    """One "title × quantity" line per item, quantity as emoji digits."""
+    lines = [
+        f"{_short_title(i.title)} × {_emoji_number(i.quantity or 1)}"
+        for i in (order.items or []) if (i.title or "").strip()
+    ]
+    return lines or ["-"]
 
 
 def _plain_order_number(order: "NormalizedOrder") -> str:
@@ -378,23 +389,18 @@ class ModirPayamakNotifier:
     # Message formatting
     # ------------------------------------------------------------------
     def _format_message(self, name: str, order: "NormalizedOrder", seq: int | None = None) -> str:
-        """Compact four-line express alert (the recipient `name` is no
-        longer used - every recipient gets the same short text):
+        """Compact express alert (the recipient `name` is not used - every
+        recipient gets the same short text). Client format 2026-12-16:
 
-            ⚡🔴 12-دیجی
-            345678905
-            قندان نقلی خاتم
+            1.اسنپ
+            قندان نقلی خاتم × 2️⃣
             تهران
+
+        One "title × qty" line per item, quantity in emoji digits.
         """
-        dot, short = _SHORT_PLATFORM.get(order.source, ("", order.source))
-        head = f"⚡{dot} " if dot else "⚡ "
-        head += f"{seq}-{short}" if seq is not None else short
-        return "\n".join([
-            head,
-            _plain_order_number(order),
-            _short_title(order),
-            _origin_city(order.source),
-        ])
+        _dot, short = _SHORT_PLATFORM.get(order.source, ("", order.source))
+        head = f"{seq}.{short}" if seq is not None else short
+        return "\n".join([head, *_item_lines(order), _origin_city(order.source)])
 
     # ------------------------------------------------------------------
     # Retry queue for failed sends (mirrors TelegramNotifier._deliver)
