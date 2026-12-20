@@ -342,18 +342,45 @@ def test_format_message_head_items_and_origin(monkeypatch):
     notifier = ModirPayamakNotifier()
     text = notifier._format_message("علی", _order(source="snappshop", order_number="345678905"), 1)
 
-    assert text.split("\n") == ["1.اسنپ", "Test Product × 1️⃣", "تهران"]
+    assert text.split("\n") == ["1. اسنپ", "🏚\ufe0f تهران", "Test Product × 1️⃣"]
     assert "علی" not in text and "345678905" not in text
 
 
 def test_format_message_platform_names_and_missing_seq(monkeypatch):
     notifier = ModirPayamakNotifier()
-    assert notifier._format_message("x", _order(source="digikala"), 12).startswith("12.دیجی\n")
-    assert notifier._format_message("x", _order(source="basalam"), 1).startswith("1.باسلام\n")
-    assert notifier._format_message("x", _order(source="tapsishop"), 2).startswith("2.تپسی\n")
-    assert notifier._format_message("x", _order(source="farazhonar"), 4).startswith("4.سایت\n")
-    assert notifier._format_message("x", _order(source="an_unmapped_platform"), 1).startswith("1.an_unmapped_platform")
+    assert notifier._format_message("x", _order(source="digikala"), 12).startswith("12. دیجی\n")
+    assert notifier._format_message("x", _order(source="basalam"), 1).startswith("1. باسلام\n")
+    assert notifier._format_message("x", _order(source="tapsishop"), 2).startswith("2. تپسی\n")
+    assert notifier._format_message("x", _order(source="farazhonar"), 4).startswith("4. سایت\n")
+    assert notifier._format_message("x", _order(source="an_unmapped_platform"), 1).startswith("1. an_unmapped_platform")
     assert notifier._format_message("x", _order(), None).split("\n")[0] == "دیجی"
+
+
+def test_format_message_matches_client_sample_without_product_code(monkeypatch):
+    """Client sample 2026-12-20 (the "لغو11" line under it is added by the
+    SMS operator, not by us); the product code is cut from the name."""
+    from src.marketplaces.base import OrderItem
+    from dataclasses import replace
+
+    items = [OrderItem(sku="a", title="هدیه روز معلم مدل چاپا کد ۰۱", quantity=1,
+                       unit_price=Decimal("1"), final_price=Decimal("1"))]
+    text = ModirPayamakNotifier()._format_message("x", replace(_order(source="snappshop"), items=items), 2)
+    assert text == "2. اسنپ\n🏚\ufe0f تهران\nهدیه روز معلم مدل چاپا × 1️⃣"
+
+
+def test_strip_product_code_filter():
+    from src.modir_payamak import _short_title, _strip_product_code
+
+    assert _strip_product_code("هدیه روز معلم مدل چاپا کد ۰۱") == "هدیه روز معلم مدل چاپا"
+    assert _strip_product_code("جعبه دستمال کد 14 رنگ آبی") == "جعبه دستمال"   # everything after
+    assert _strip_product_code("جعبه دستمال کد14") == "جعبه دستمال"            # digits glued on
+    assert _strip_product_code("جعبه دستمال کد: 12") == "جعبه دستمال"
+    assert _strip_product_code("کدو تنبل خاتم") == "کدو تنبل خاتم"               # not the word "کد"
+    assert _strip_product_code("پاکدامن") == "پاکدامن"                           # inside a word
+    assert _strip_product_code("کد 12 گلدان") == "کد 12 گلدان"                   # would be empty: unchanged
+    assert _strip_product_code("قندان خاتم") == "قندان خاتم"
+    # Applied before the "|" split result is length-capped.
+    assert _short_title("قندان خاتم کد 3 | چند رنگ") == "قندان خاتم"
 
 
 def test_format_message_quantity_is_emoji_digits_one_line_per_item(monkeypatch):
@@ -366,22 +393,22 @@ def test_format_message_quantity_is_emoji_digits_one_line_per_item(monkeypatch):
         OrderItem(sku="b", title="دوم", quantity=3, unit_price=Decimal("1"), final_price=Decimal("1")),
     ]
     text = ModirPayamakNotifier()._format_message("x", replace(_order(source="snappshop"), items=items), 1)
-    assert text.split("\n") == ["1.اسنپ", "قندان نقلی خاتم × 1️⃣2️⃣", "دوم × 3️⃣", "تهران"]
+    assert text.split("\n") == ["1. اسنپ", "🏚\ufe0f تهران", "قندان نقلی خاتم × 1️⃣2️⃣", "دوم × 3️⃣"]
 
 
 def test_format_message_without_items(monkeypatch):
     from dataclasses import replace
 
     text = ModirPayamakNotifier()._format_message("x", replace(_order(source="snappshop"), items=[]), 1)
-    assert text.split("\n") == ["1.اسنپ", "-", "تهران"]
+    assert text.split("\n") == ["1. اسنپ", "🏚\ufe0f تهران", "-"]
 
 
 def test_format_message_origin_city_per_source_and_env(monkeypatch):
     notifier = ModirPayamakNotifier()
-    assert notifier._format_message("x", _order(source="snappshop"), 1).split("\n")[-1] == "تهران"
-    assert notifier._format_message("x", _order(source="snappshop2"), 1).split("\n")[-1] == "اصفهان"
+    assert notifier._format_message("x", _order(source="snappshop"), 1).split("\n")[1] == "🏚\ufe0f تهران"
+    assert notifier._format_message("x", _order(source="snappshop2"), 1).split("\n")[1] == "🏚\ufe0f اصفهان"
     monkeypatch.setenv("EXPRESS_SMS_ORIGIN_SNAPPSHOP", "اصفهان")
-    assert notifier._format_message("x", _order(source="snappshop"), 1).split("\n")[-1] == "اصفهان"
+    assert notifier._format_message("x", _order(source="snappshop"), 1).split("\n")[1] == "🏚\ufe0f اصفهان"
 
 
 def test_count_express_alerts_today_counts_group(tmp_path):

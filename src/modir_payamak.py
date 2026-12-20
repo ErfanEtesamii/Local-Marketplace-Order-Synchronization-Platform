@@ -124,13 +124,12 @@ _IPPANEL_API_BASE = "https://edge.ippanel.com/v1/api"
 
 
 # ---------------------------------------------------------------------------
-# Compact express SMS (client request 2026-12): four short lines
-#     ⚡🔴 12-دیجی
-#     345678905
-#     قندان نقلی خاتم
-#     تهران
-# line 1: lightning (express) + platform dot (red=Digikala, green=SnappShop)
-#         + today's express sequence number for that platform + short name.
+# Compact express SMS (client request 2026-12-20), see _format_message:
+#     2. اسنپ
+#     🏚️ تهران
+#     قندان نقلی خاتم × 2️⃣
+# line 1: today's express sequence number for that platform + short name.
+# line 2: ship-from city. Then one "title × qty" line per item.
 # ---------------------------------------------------------------------------
 _SHORT_PLATFORM = {
     "digikala": ("🔴", "دیجی"),
@@ -146,6 +145,7 @@ _SHORT_PLATFORM = {
 # EXPRESS_SMS_ORIGIN (falls back to تهران).
 _DEFAULT_ORIGIN = {"snappshop2": "اصفهان"}
 _TITLE_MAX_CHARS = 40
+_ORIGIN_PREFIX = "🏚\ufe0f"   # "🏚️" with the emoji variation selector
 
 
 def _origin_city(source: str) -> str:
@@ -164,8 +164,24 @@ def _emoji_number(n: int) -> str:
     return str(max(int(n), 0)).translate(_EMOJI_DIGITS)
 
 
+# Product-code filter (client request 2026-12): the SMS shows the product
+# name only - the standalone word "کد" and everything after it (e.g.
+# "هدیه روز معلم مدل چاپا کد ۰۱" -> "هدیه روز معلم مدل چاپا") is dropped.
+# "کد" must be a whole word (not preceded/followed by a letter) so names
+# like "کدو" are untouched; digits may follow it directly ("کد14").
+_PRODUCT_CODE_RE = re.compile(r"\s*(?<![^\W\d])کد(?![^\W\d]).*$", re.DOTALL)
+
+
+def _strip_product_code(title: str) -> str:
+    """Cut the title at the word "کد". If that would leave nothing (the
+    title STARTS with "کد"), the title is returned unchanged."""
+    cut = _PRODUCT_CODE_RE.sub("", title).strip()
+    return cut or title
+
+
 def _short_title(title: str) -> str:
     first = re.split(r"\s*[|｜]\s*", (title or "").strip())[0].strip()
+    first = _strip_product_code(first)
     if len(first) > _TITLE_MAX_CHARS:
         first = first[:_TITLE_MAX_CHARS].rsplit(" ", 1)[0] or first[:_TITLE_MAX_CHARS]
     return first
@@ -390,17 +406,20 @@ class ModirPayamakNotifier:
     # ------------------------------------------------------------------
     def _format_message(self, name: str, order: "NormalizedOrder", seq: int | None = None) -> str:
         """Compact express alert (the recipient `name` is not used - every
-        recipient gets the same short text). Client format 2026-12-16:
+        recipient gets the same short text). Client format 2026-12-20:
 
-            1.اسنپ
+            2. اسنپ
+            🏚️ تهران
             قندان نقلی خاتم × 2️⃣
-            تهران
 
-        One "title × qty" line per item, quantity in emoji digits.
+        Ship-from city right under the head, then one "title × qty" line
+        per item (quantity in emoji digits, product code cut - see
+        _strip_product_code). The "لغو11" opt-out line under such SMS is
+        appended by the SMS operator, not by this code.
         """
         _dot, short = _SHORT_PLATFORM.get(order.source, ("", order.source))
-        head = f"{seq}.{short}" if seq is not None else short
-        return "\n".join([head, *_item_lines(order), _origin_city(order.source)])
+        head = f"{seq}. {short}" if seq is not None else short
+        return "\n".join([head, f"{_ORIGIN_PREFIX} {_origin_city(order.source)}", *_item_lines(order)])
 
     # ------------------------------------------------------------------
     # Retry queue for failed sends (mirrors TelegramNotifier._deliver)
