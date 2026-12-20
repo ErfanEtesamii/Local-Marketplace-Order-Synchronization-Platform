@@ -868,16 +868,14 @@ class TelegramNotifier:
 
         when = self._format_jalali_datetime(order.created_at)
 
+        # Compact layout (client request, 2026-12): platform + customer on
+        # the first two lines, no title / "ثبت موفق" / hashtag lines and no
+        # field captions for platform, customer and products.
         return (
-            "🟢 سفارش جدید در دیدار به صورت اتوماتیک ثبت شد\n"
-            f"🛍 پلتفرم:\n"
             f"{emoji} {platform_name}\n"
-            "👤 مشتری:\n"
-            f"{customer}\n"
-            "📦 محصولات:\n"
+            f"👤 {customer}\n"
+            "\n"
             f"{items_block}\n"
-            "🚚 هزینه ارسال:\n"
-            f"{shipping_display}\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
             "💰 مبلغ محصولات:\n"
             f"{_format_rial(products_total)} ریال\n"
@@ -886,9 +884,8 @@ class TelegramNotifier:
             "💳 مبلغ کل:\n"
             f"{_format_rial(grand_total)} ریال\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
-            f"🕐 {when}\n"
-            "🟢 ثبت موفق در دیدار\n"
-            f"#{platform_name}"
+            "\n"
+            f"🕐 {when}"
         )
 
     # ------------------------------------------------------------------
@@ -1149,6 +1146,22 @@ class TelegramNotifier:
         self._send_yearly_report(repository, source_names, ended_year_first_day)
         repository.set_report_marker("year", key)
 
+    def _window_period_line(
+        self, since: datetime, until: datetime, *, until_is_exclusive: bool = False,
+    ) -> str:
+        """The period header EVERY aggregate report uses (client request,
+        2026-12): "🚀 از <date — HH:MM>" / "🏁 تا <date — HH:MM>", one per
+        line so each stays readable on a phone. Calendar reports (daily/
+        weekly/monthly/yearly/custom) query [since, next midnight), so they
+        pass until_is_exclusive=True to print the last minute that is
+        really inside the window (۲۳:۵۹) instead of the next day's ۰۰:۰۰;
+        the on-demand "until now" reports print `until` as-is."""
+        shown_until = until - timedelta(minutes=1) if until_is_exclusive else until
+        return (
+            f"🚀 از {self._format_jalali_datetime(since)}\n"
+            f"🏁 تا {self._format_jalali_datetime(shown_until)}"
+        )
+
     def _build_channel_report(
         self, title: str, period_line: str, since: datetime, until: datetime,
     ) -> tuple[str, DealChannelReport]:
@@ -1270,7 +1283,7 @@ class TelegramNotifier:
         try:
             since = _iran_midnight_utc(day)
             until = _iran_midnight_utc(day + timedelta(days=1))
-            period_line = f"📅 {_WEEKDAY_FA[_iranian_weekday(day)]} {_jalali_date_str(day)}"
+            period_line = self._window_period_line(since, until, until_is_exclusive=True)
             message, _report = self._build_channel_report(
                 "📊 گزارش روزانه", period_line, since, until,
             )
@@ -1290,7 +1303,7 @@ class TelegramNotifier:
             week_end = week_start + timedelta(days=6)  # Friday
             since = _iran_midnight_utc(week_start)
             until = _iran_midnight_utc(week_end + timedelta(days=1))
-            period_line = f"📅 {_jalali_date_str(week_start)} تا {_jalali_date_str(week_end)}"
+            period_line = self._window_period_line(since, until, until_is_exclusive=True)
             message, _report = self._build_channel_report(
                 "📊 گزارش هفتگی", period_line, since, until,
             )
@@ -1316,11 +1329,7 @@ class TelegramNotifier:
                 next_month_first = jdatetime.date(month_first_day.year, month_first_day.month + 1, 1)
             since = _iran_midnight_utc(month_first_day)
             until = _iran_midnight_utc(next_month_first)
-            month_label = (
-                f"{_MONTH_NAMES_FA[month_first_day.month]} "
-                f"{_to_persian_digits(str(month_first_day.year))}"
-            )
-            period_line = f"📅 {month_label}"
+            period_line = self._window_period_line(since, until, until_is_exclusive=True)
             message, _report = self._build_channel_report(
                 "📊 گزارش ماهانه", period_line, since, until,
             )
@@ -1341,7 +1350,7 @@ class TelegramNotifier:
             next_year_first = jdatetime.date(year_first_day.year + 1, 1, 1)
             since = _iran_midnight_utc(year_first_day)
             until = _iran_midnight_utc(next_year_first)
-            period_line = f"📅 سال {_to_persian_digits(str(year_first_day.year))}"
+            period_line = self._window_period_line(since, until, until_is_exclusive=True)
             message, _report = self._build_channel_report(
                 "📊 گزارش سالانه", period_line, since, until,
             )
@@ -1644,7 +1653,7 @@ class TelegramNotifier:
         since = _iran_midnight_utc(start_date)
         until = _iran_midnight_utc(end_date + timedelta(days=1))
 
-        period_line = f"📅 از {_jalali_date_str(start_date)} تا {_jalali_date_str(end_date)}"
+        period_line = self._window_period_line(since, until, until_is_exclusive=True)
         try:
             message, report = self._build_channel_report(
                 "📊 گزارش بازه دلخواه", period_line, since, until,
@@ -1680,24 +1689,15 @@ class TelegramNotifier:
         edited into the report (or into an error) when done - it must
         ALWAYS end up as one of those two, never stay as "please wait".
         Never raises (called from poll_updates()'s update loop)."""
-        title, window, window_label = _ROLLING_REPORTS[button_text]
+        title, window, _window_label = _ROLLING_REPORTS[button_text]
         until = datetime.now(timezone.utc)
         if window == _TODAY_WINDOW:
             # Today = from Iran-local midnight until now.
             local_now = until.astimezone(IRAN_TZ)
             since = local_now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
-            first_line = "🕐 از ابتدای امروز (۰۰:۰۰ بامداد) تا همین لحظه"
         else:
             since = until - window
-            first_line = f"🕐 از {window_label} پیش تا همین لحظه"
-        # First line says in words what the window is; the two lines under
-        # it give the exact moments, one per line so each stays readable
-        # on a phone.
-        period_line = (
-            f"{first_line}\n"
-            f"📅 از {self._format_jalali_datetime(since)}\n"
-            f"📅 تا {self._format_jalali_datetime(until)}"
-        )
+        period_line = self._window_period_line(since, until)
         # Plain message, deliberately WITHOUT the reply keyboard: it is
         # edited into the report below, and a message that carries a
         # ReplyKeyboardMarkup is not reliably editable on Telegram's side

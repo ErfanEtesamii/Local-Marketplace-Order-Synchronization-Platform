@@ -96,10 +96,15 @@ def test_every_periodic_report_uses_shared_path_and_layout(repo, sender, arg, ti
     mock_send.assert_called_once()
     text = mock_send.call_args[0][0]
 
-    assert text.startswith(title + "\n📅 ")
+    # Header = title + the shared "🚀 از / 🏁 تا" window lines; calendar
+    # windows end at ۲۳:۵۹ of their last day, not the next day's ۰۰:۰۰.
+    header = text.split("\n")
+    assert header[0] == title
+    assert header[1].startswith("🚀 از ") and header[1].endswith(" — ۰۰:۰۰")
+    assert header[2].startswith("🏁 تا ") and header[2].endswith(" — ۲۳:۵۹")
     assert "📦 کل معاملات\n└─ 20 معامله\n" in text
     assert "معامله\n└─" in text and text.rstrip().endswith("#گزارش")
-    assert "(بدون احتساب محصولات و هزینه ارسال)." in text
+    assert "برگرفته" not in text and "📅" not in text
     for forbidden in FORBIDDEN:
         assert forbidden not in text
     for leaked in ("ZZ-PRODUCT", "DealItems", "Quantity", "╔"):
@@ -108,10 +113,12 @@ def test_every_periodic_report_uses_shared_path_and_layout(repo, sender, arg, ti
     # Total == online subtotal + تلفنی, and the online subtotal == the sum
     # of the 5 channel lines printed under it.
     total_line = text.split("📦 کل معاملات\n└─ ")[1].split(" معامله")[0]
+    # Layout: header | online + channels | تلفنی | کل معاملات | #گزارش
     blocks = text.split("━" * 20)
-    online = [int(x) for x in _findall_counts(blocks[2])]   # [subtotal, ch1..ch5]
-    phone = int(_findall_counts(blocks[3])[0])
-    assert "🌐 پلتفرم‌های آنلاین" in blocks[2] and "تلفنی" in blocks[3]
+    online = [int(x) for x in _findall_counts(blocks[1])]   # [subtotal, ch1..ch5]
+    phone = int(_findall_counts(blocks[2])[0])
+    assert "🌐 پلتفرم‌های آنلاین" in blocks[1] and "تلفنی" in blocks[2]
+    assert "📦 کل معاملات" in blocks[3]
     assert len(online) == 6 and online[0] == sum(online[1:])
     assert int(total_line) == online[0] + phone
 
@@ -166,7 +173,8 @@ def test_custom_range_report_uses_same_shared_path_and_layout(repo):
     assert fake.windows == [(_iran_midnight_utc(jdatetime.date(1405, 6, 1)),
                              _iran_midnight_utc(jdatetime.date(1405, 6, 11)))]
     text = mock_edit.call_args[0][2]
-    assert text.startswith("📊 گزارش بازه دلخواه\n📅 از ")
+    assert text.startswith("📊 گزارش بازه دلخواه\n🚀 از ")
+    assert "\n🏁 تا " in text.split("\n\n")[0] and " — ۲۳:۵۹" in text.split("\n\n")[0]
     assert "📦 کل معاملات\n└─ 20 معامله\n" in text
     for forbidden in FORBIDDEN:
         assert forbidden not in text

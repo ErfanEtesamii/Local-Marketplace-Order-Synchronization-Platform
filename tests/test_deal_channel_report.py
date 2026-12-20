@@ -215,13 +215,6 @@ _EXPECTED_LAYOUT = """\
 📅 شنبه ۱۴۰۵/۰۶/۱۵
 
 ━━━━━━━━━━━━━━━━━━━━
-
-📦 کل معاملات
-└─ 3 معامله
-└─ 600 ریال
-
-━━━━━━━━━━━━━━━━━━━━
-
 🌐 پلتفرم‌های آنلاین
 └─ 2 سفارش
 └─ 300 ریال
@@ -245,16 +238,15 @@ _EXPECTED_LAYOUT = """\
 🔵 با سلام
 └─ 0 سفارش
 └─ 0 ریال
-
 ━━━━━━━━━━━━━━━━━━━━
-
-⚫ تلفنی
+⚫\ufe0f تلفنی
 └─ 1 سفارش
 └─ 300 ریال
-
 ━━━━━━━━━━━━━━━━━━━━
-🟢 برگرفته از معامله‌های ثبت‌شده در دیدار
-(بدون احتساب محصولات و هزینه ارسال).
+📦 کل معاملات
+└─ 3 معامله
+└─ 600 ریال
+━━━━━━━━━━━━━━━━━━━━
 #گزارش"""
 
 
@@ -272,18 +264,22 @@ def test_layout_is_identical_across_periods_except_title_and_period(period):
     text = format_channel_report(PERIOD_TITLES[period], "📅 PERIOD-LINE", report, _fmt)
     lines = text.split("\n")
     assert lines[0] == PERIOD_TITLES[period] and lines[1] == "📅 PERIOD-LINE"
-    assert lines[2:9] == [
-        "", "━━━━━━━━━━━━━━━━━━━━", "", "📦 کل معاملات",
-        f"└─ {report.total.count} معامله", f"└─ {_fmt(report.total.total)} ریال", "",
-    ]
+    online = report.total.count - report.other.count
+    assert lines[2:4] == ["", "━━━━━━━━━━━━━━━━━━━━"]
+    assert lines[4] == "🌐 پلتفرم‌های آنلاین" and lines[5] == f"└─ {online} سفارش"
     # Channel names appear in the fixed order.
     # Each channel label is prefixed with its fixed color emoji (CHANNEL_EMOJI).
     positions = [text.index("\n" + f"{CHANNEL_EMOJI[name]} {name}" + "\n") for name, _ in CHANNELS]
     assert positions == sorted(positions)
-    assert lines[-4:] == [
-        "━━━━━━━━━━━━━━━━━━━━", "🟢 برگرفته از معامله‌های ثبت‌شده در دیدار",
-        "(بدون احتساب محصولات و هزینه ارسال).", "#گزارش",
+    # Tail: تلفنی, then the grand total LAST, then the hashtag - no footnote.
+    assert lines[-10:] == [
+        "━━━━━━━━━━━━━━━━━━━━", f"{CHANNEL_EMOJI[OTHER_NAME]} {OTHER_NAME}",
+        f"└─ {report.other.count} سفارش", f"└─ {_fmt(report.other.total)} ریال",
+        "━━━━━━━━━━━━━━━━━━━━", "📦 کل معاملات",
+        f"└─ {report.total.count} معامله", f"└─ {_fmt(report.total.total)} ریال",
+        "━━━━━━━━━━━━━━━━━━━━", "#گزارش",
     ]
+    assert "برگرفته" not in text
 
 
 @pytest.mark.parametrize("period", list(PERIODS))
@@ -304,7 +300,7 @@ def test_phone_section_is_always_shown_even_when_empty():
     since, _ = PERIODS["day"]
     rows = [_row(1, since + timedelta(hours=1), 100, ["L-snapp"])]
     text = format_channel_report("📊 گزارش روزانه", "📅 x", _agg(rows, "day"), _fmt)
-    assert "⚫ تلفنی\n└─ 0 سفارش\n└─ 0 ریال" in text
+    assert "⚫\ufe0f تلفنی\n└─ 0 سفارش\n└─ 0 ریال" in text
     assert "🌐 پلتفرم‌های آنلاین\n└─ 1 سفارش\n└─ 100 ریال" in text
 
 

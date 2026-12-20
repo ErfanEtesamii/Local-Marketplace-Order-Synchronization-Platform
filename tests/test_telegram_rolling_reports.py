@@ -148,13 +148,12 @@ def test_button_sends_rolling_report_with_note(button, window, title, label):
     chat_id, message_id, text = edit.call_args[0][:3]
     assert (chat_id, message_id) == (CHAT, 55)
     assert text.startswith(title)
-    # Says in words what the window is, then the exact from/until moments.
+    # The exact from/until moments, one per line, right under the title.
     lines = text.split("\n")
+    assert lines[1].startswith("🚀 از ") and lines[2].startswith("🏁 تا ")
+    assert lines[3] == "" and lines[4] == "━━━━━━━━━━━━━━━━━━━━"
     if window == "today":
-        assert lines[1] == "🕐 از ابتدای امروز (۰۰:۰۰ بامداد) تا همین لحظه"
-    else:
-        assert lines[1] == f"🕐 از {label} پیش تا همین لحظه"
-    assert lines[2].startswith("📅 از ") and lines[3].startswith("📅 تا ")
+        assert " — ۰۰:۰۰" in lines[1]    # today starts at Iran-local midnight
     assert "└─ 3 معامله\n└─ 250,000 ریال" in text      # Total == sum of Channels
     assert "🔴 دیجی‌کالا\n└─ 2 سفارش\n└─ 200,000 ریال" in text
     assert text.rstrip().endswith(_AUTO_DAILY_REPORT_NOTE)

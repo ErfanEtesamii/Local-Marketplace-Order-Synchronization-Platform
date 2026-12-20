@@ -218,16 +218,11 @@ def test_format_new_order_message_matches_exact_template():
     expected_date_str = notifier._to_persian_digits(f"{jalali.year:04d}/{jalali.month:02d}/{jalali.day:02d}")
 
     assert message == (
-        "🟢 سفارش جدید در دیدار به صورت اتوماتیک ثبت شد\n"
-        "🛍 پلتفرم:\n"
         "🔴 دیجی‌کالا\n"
-        "👤 مشتری:\n"
-        "علی رضایی\n"
-        "📦 محصولات:\n"
+        "👤 علی رضایی\n"
+        "\n"
         "1️⃣ Test Product\n"
         "   └─ 50,000 ریال × 2\n"
-        "🚚 هزینه ارسال:\n"
-        "30,000 ریال\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
         "💰 مبلغ محصولات:\n"
         "100,000 ریال\n"
@@ -236,9 +231,8 @@ def test_format_new_order_message_matches_exact_template():
         "💳 مبلغ کل:\n"
         "130,000 ریال\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
-        f"🕐 {expected_date_str} — ۱۸:۴۲\n"
-        "🟢 ثبت موفق در دیدار\n"
-        "#دیجی‌کالا"
+        "\n"
+        f"🕐 {expected_date_str} — ۱۸:۴۲"
     )
 
 
@@ -258,7 +252,7 @@ def test_format_new_order_message_numbers_multiple_products():
     assert "   └─ 10,000 ریال × 1" in message
     assert "2️⃣ Product B" in message
     assert "   └─ 20,000 ریال × 3" in message
-    assert "🛍 پلتفرم:\n🔵 باسلام" in message
+    assert message.startswith("🔵 باسلام\n")
 
 
 def test_format_new_order_message_missing_customer_name_shows_placeholder():
@@ -267,15 +261,25 @@ def test_format_new_order_message_missing_customer_name_shows_placeholder():
 
     message = notifier._format_new_order_message(order)
 
-    assert "👤 مشتری:\nنامشخص\n" in message
-    assert "🛍 پلتفرم:\n🟠 تپسی‌شاپ" in message
+    assert message.startswith("🟠 تپسی‌شاپ\n👤 نامشخص\n\n")
 
 
 def test_format_new_order_message_farazhonar_platform_emoji():
     notifier = TelegramNotifier()
     order = _order_with_items("farazhonar", "1")
     message = notifier._format_new_order_message(order)
-    assert "🛍 پلتفرم:\n🟢 فرازهنر" in message
+    assert message.startswith("🟢 فرازهنر\n")
+
+
+def test_format_new_order_message_has_no_title_caption_or_hashtag_lines():
+    """Compact layout (client request, 2026-12): none of the old caption /
+    title / footer lines."""
+    notifier = TelegramNotifier()
+    message = notifier._format_new_order_message(_order_with_items("snappshop", "1"))
+    for gone in ("سفارش جدید در دیدار", "🛍 پلتفرم:", "👤 مشتری:", "📦 محصولات:",
+                 "🚚 هزینه ارسال:", "ثبت موفق", "#"):
+        assert gone not in message
+    assert message.startswith("🟣 اسنپ‌شاپ\n")
 
 
 # ---------------------------------------------------------------------
@@ -295,7 +299,7 @@ def test_digikala_shows_real_shipping_cost_not_a_flat_fee():
     notifier = TelegramNotifier()
     order = _order_with_items("digikala", "1", total="100000", shipping_cost="999999")
     message = notifier._format_new_order_message(order)
-    assert "🚚 هزینه ارسال:\n999,999 ریال\n" in message
+    assert "🚚 ارسال:\n999,999 ریال\n" in message
     assert "💰 مبلغ محصولات:\n100,000 ریال\n" in message
     assert "💳 مبلغ کل:\n1,099,999 ریال\n" in message
 
@@ -312,7 +316,7 @@ def test_farazhonar_shows_real_shipping_cost_not_a_flat_courier_fee():
         shipping_method="پیشتاز",
     )
     message = notifier._format_new_order_message(order)
-    assert "🚚 هزینه ارسال:\n350,000 ریال\n" in message
+    assert "🚚 ارسال:\n350,000 ریال\n" in message
     assert "💳 مبلغ کل:\n450,000 ریال\n" in message
     assert "2,250,000" not in message
     assert "2,500,000" not in message
@@ -326,7 +330,7 @@ def test_farazhonar_unknown_shipping_method_falls_back_to_real_cost():
         "farazhonar", "1", shipping_cost="40000", shipping_method="پست عادی",
     )
     message = notifier._format_new_order_message(order)
-    assert "🚚 هزینه ارسال:\n40,000 ریال\n" in message
+    assert "🚚 ارسال:\n40,000 ریال\n" in message
 
 
 def test_other_platforms_unaffected_by_fixed_shipping_fee():
@@ -335,7 +339,7 @@ def test_other_platforms_unaffected_by_fixed_shipping_fee():
     notifier = TelegramNotifier()
     order = _order_with_items("tapsishop", "1")
     message = notifier._format_new_order_message(order)
-    assert "🚚 هزینه ارسال:\n0 ریال\n" in message
+    assert "🚚 ارسال:\n0 ریال\n" in message
 
 
 def test_emoji_number_keycaps():
@@ -374,7 +378,7 @@ def test_notify_new_order_actually_sends_message(monkeypatch, repo):
     assert send_route.called
     body = json.loads(send_route.calls[0].request.content)
     assert body["chat_id"] == 775753176
-    assert "سفارش جدید در دیدار به صورت اتوماتیک ثبت شد" in body["text"]
+    assert body["text"].startswith("🔴 دیجی‌کالا\n")
     # No parse_mode key - messages are sent as literal plain text so the
     # exact template can't be corrupted by Markdown escaping.
     assert "parse_mode" not in body
@@ -406,7 +410,7 @@ def test_notify_new_order_queues_for_retry_when_getme_unreachable(monkeypatch, r
     pending = repo.get_pending_notification_failures()
     assert len(pending) == 1
     assert pending[0].ref_id == "order:tapsishop:12345"
-    assert "سفارش جدید در دیدار به صورت اتوماتیک ثبت شد" in pending[0].message_text
+    assert pending[0].message_text.startswith("🟠 تپسی‌شاپ\n")
 
 
 def test_notify_new_order_noops_when_credentials_missing(repo):

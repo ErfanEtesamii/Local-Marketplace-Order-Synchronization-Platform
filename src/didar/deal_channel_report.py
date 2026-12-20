@@ -87,7 +87,7 @@ CHANNEL_EMOJI: dict[str, str] = {
     "سایت فرازهنر": "🟢",
     "دیجی‌کالا": "🔴",
     "با سلام": "🔵",
-    OTHER_NAME: "⚫",
+    OTHER_NAME: "⚫\ufe0f",  # with the emoji variation selector, as in the client's sample
 }
 
 # Deal.Status values that are NOT part of the report. Validated against
@@ -230,12 +230,16 @@ def format_channel_report(
     """The single Telegram text layout for every aggregate report; only
     `title` ("📊 گزارش ...") and `period_line` ("📅 ...") vary.
 
-    Two sections under the grand total (client request, 2026-11):
+    Layout (client request, 2026-12 - supersedes the 2026-11 one that put
+    the grand total first and ended with a "taken from Didar" footnote):
       1. "🌐 پلتفرم‌های آنلاین" - a subtotal, then the 5 fixed marketplace
          Channels in CHANNELS order (zero rows included);
-      2. "⚫ تلفنی" - the OTHER bucket (no marketplace label / ambiguous
+      2. "⚫️ تلفنی" - the OTHER bucket (no marketplace label / ambiguous
          labels, see the RULES above). Always shown, even when empty, so
-         the report has the same shape every time.
+         the report has the same shape every time;
+      3. "📦 کل معاملات" - the grand total, last, then "#گزارش".
+    `period_line` may span several lines (the on-demand reports send
+    "🚀 از ..." and "🏁 تا ...").
     The online subtotal is computed from the very Channel rows printed
     under it, so Total == online subtotal + تلفنی always holds."""
     online_count = sum(stat.count for _, stat in report.channels)
@@ -245,13 +249,6 @@ def format_channel_report(
         period_line,
         "",
         _SEPARATOR,
-        "",
-        "📦 کل معاملات",
-        f"└─ {report.total.count} معامله",
-        f"└─ {format_rial(report.total.total)} ریال",
-        "",
-        _SEPARATOR,
-        "",
         "🌐 پلتفرم‌های آنلاین",
         f"└─ {online_count} سفارش",
         f"└─ {format_rial(online_total)} ریال",
@@ -260,16 +257,15 @@ def format_channel_report(
         label = f"{CHANNEL_EMOJI.get(name, '')} {name}".strip()
         lines.extend(["", label, f"└─ {stat.count} سفارش", f"└─ {format_rial(stat.total)} ریال"])
     lines.extend([
-        "",
         _SEPARATOR,
-        "",
         f"{CHANNEL_EMOJI[OTHER_NAME]} {OTHER_NAME}",
         f"└─ {report.other.count} سفارش",
         f"└─ {format_rial(report.other.total)} ریال",
-        "",
         _SEPARATOR,
-        "🟢 برگرفته از معامله‌های ثبت‌شده در دیدار",
-        "(بدون احتساب محصولات و هزینه ارسال).",
+        "📦 کل معاملات",
+        f"└─ {report.total.count} معامله",
+        f"└─ {format_rial(report.total.total)} ریال",
+        _SEPARATOR,
         "#گزارش",
     ])
     return "\n".join(lines)
