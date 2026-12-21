@@ -37,7 +37,7 @@ def test_alert_once_after_threshold_with_error_text():
     alerter.check(now=T0 + timedelta(minutes=31))
     alerter.check(now=T0 + timedelta(minutes=33))
     assert len(sender.messages) == 1
-    assert "digikala" in sender.messages[0]
+    assert "دیجی‌کالا" in sender.messages[0]
     assert "Invalid User-Agent!" in sender.messages[0]
 
 
@@ -108,3 +108,41 @@ def test_engine_records_fetch_failure_and_success():
     state = engine.source_status.state("digikala")
     assert state.first_failure_at is not None
     assert "Invalid User-Agent" in state.last_error
+
+
+def _http_error(code):
+    import httpx
+
+    req = httpx.Request("GET", "https://x.test/a")
+    return httpx.HTTPStatusError("boom", request=req, response=httpx.Response(code, request=req))
+
+
+def test_401_alert_is_clear_and_has_no_raw_error():
+    tracker, sender, alerter = make()
+    tracker.record_failure("snappshop", _http_error(401), now=T0)
+    alerter.check(now=T0 + timedelta(minutes=31))
+    msg = sender.messages[0]
+    assert "اسنپ‌شاپ" in msg and "توکن" in msg and "HTTPStatusError" not in msg
+
+
+def test_dns_error_classified_as_network_and_auth_wins_over_network():
+    import httpx
+
+    tracker, sender, alerter = make()
+    tracker.record_failure("snappshop", _http_error(401), now=T0)
+    tracker.record_failure("snappshop", httpx.ConnectError("[Errno 11001] getaddrinfo failed"), now=T0)
+    alerter.check(now=T0 + timedelta(minutes=31))
+    assert "توکن" in sender.messages[0]  # not downgraded by the later DNS blip
+    t2, s2, a2 = make()
+    t2.record_failure("basalam", httpx.ConnectError("getaddrinfo failed"), now=T0)
+    a2.check(now=T0 + timedelta(minutes=31))
+    assert "DNS" in s2.messages[0]
+
+
+def test_recovery_message_says_healthy_with_duration():
+    tracker, sender, alerter = make()
+    tracker.record_failure("snappshop", _http_error(401), now=T0)
+    alerter.check(now=T0 + timedelta(minutes=31))
+    tracker.record_success("snappshop")
+    alerter.check(now=T0 + timedelta(minutes=40))
+    assert "سالم" in sender.messages[-1] and "40 دقیقه" in sender.messages[-1]
