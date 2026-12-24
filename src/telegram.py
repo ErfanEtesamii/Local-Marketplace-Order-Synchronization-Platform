@@ -131,6 +131,7 @@ from typing import TYPE_CHECKING, Optional, Union
 import httpx
 import jdatetime
 
+from src import bale_outbox
 from src.config import settings
 from src.db.repository import Repository
 from src.didar.deal_channel_report import DealChannelReport, DealReportError, format_channel_report
@@ -548,6 +549,8 @@ class TelegramNotifier:
         self._didar_client: Optional["DidarDealClient"] = None
         # Manual customer-SMS flow (src/sms_batch.py), attached by main.py.
         self.sms_batch = None
+        # Set by SyncEngine / main.py so send_alert() can also queue for Bale.
+        self.outbox_repository = None
 
     def close(self) -> None:
         """Release the underlying HTTP connection pool. Optional - the
@@ -804,6 +807,12 @@ class TelegramNotifier:
         credentials are actually present, so the next poll cycle's
         retry_pending_notifications() (which re-checks is_configured()
         itself) delivers it as soon as Telegram is reachable again."""
+        # Before the Telegram checks: Bale must not depend on Telegram being up.
+        bale_outbox.mirror(
+            repository,
+            f"order:{order.source}:{order.source_order_id}",
+            lambda: self._format_new_order_message(order),
+        )
         if not self.is_configured():
             if self._has_credentials():
                 message = self._format_new_order_message(order)
@@ -908,6 +917,9 @@ class TelegramNotifier:
             f"warehouse notification for {item.source} item "
             f"{item.source_shipment_id} (deal {deal_id})"
         )
+        bale_outbox.mirror(
+            repository, ref_id, lambda: self._format_new_warehouse_message(item)
+        )
         try:
             if not self.is_configured():
                 if self._has_credentials():
@@ -976,6 +988,9 @@ class TelegramNotifier:
         message - see that method's docstring for the confirmed
         production incident this addresses.
         """
+        bale_outbox.mirror(
+            repository, f"deal:{deal.deal_id}", lambda: self._format_new_deal_message(deal)
+        )
         if not self.is_configured():
             if self._has_credentials():
                 message = self._format_new_deal_message(deal)
@@ -1884,6 +1899,9 @@ class TelegramNotifier:
         """Best-effort plain-text alert to every configured recipient.
         Returns True only if it was actually delivered to at least one
         chat, so the caller can retry on the next cycle otherwise."""
+        bale_outbox.mirror(
+            self.outbox_repository, bale_outbox.alert_ref(text), lambda: text
+        )
         try:
             if not self.is_configured():
                 return False

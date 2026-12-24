@@ -283,6 +283,20 @@ CREATE TABLE IF NOT EXISTS customer_sms_queue (
     PRIMARY KEY (platform, source_order_id)
 );
 
+-- Messages the main service queues for the separate Bale service
+-- (src/bale_main.py). ref_id is the dedup key; rows are sent in id order.
+CREATE TABLE IF NOT EXISTS bale_outbox (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    ref_id          TEXT NOT NULL UNIQUE,
+    message_text    TEXT NOT NULL,
+    created_at      TEXT NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'pending',
+    attempt_count   INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TEXT,
+    last_error      TEXT,
+    sent_at         TEXT
+);
+
 -- Names the public-relations team approved or corrected: Latin first name
 -- (lowercase) -> the Persian first name to use next time.
 CREATE TABLE IF NOT EXISTS sms_name_fixes (
@@ -331,6 +345,9 @@ class Repository:
         self._db_path = db_path or settings.db_path
         Path(self._db_path).parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
+            # WAL: the main service and the Bale service share this file, so
+            # readers must not block the writer. Persistent once set.
+            conn.execute("PRAGMA journal_mode=WAL")
             # Migrate legacy DB: rename old `source` column to `platform`
             # on tables where the column was renamed in code. SQLite <3.25
             # doesn't support RENAME COLUMN, but Python's stdlib ships with
@@ -368,12 +385,58 @@ class Repository:
 
     @contextmanager
     def _connect(self):
-        conn = sqlite3.connect(self._db_path)
+        # timeout = SQLite busy_timeout: wait for the other service's write
+        # instead of failing with "database is locked".
+        conn = sqlite3.connect(self._db_path, timeout=30)
         try:
             yield conn
             conn.commit()
         finally:
             conn.close()
+
+    # --- Bale outbox -----------------------------------------------------------
+
+    def enqueue_bale_message(self, ref_id: str, message_text: str) -> None:
+        """Queue one message for the Bale service; a repeated ref_id is ignored."""
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO bale_outbox (ref_id, message_text, created_at) "
+                "VALUES (?, ?, ?)",
+                (ref_id, message_text, datetime.now(timezone.utc).isoformat()),
+            )
+
+    def get_due_bale_messages(self, now: datetime, limit: int = 20) -> list[tuple[int, str, str, int]]:
+        """(id, ref_id, message_text, attempt_count) of pending rows due at `now`."""
+        with self._connect() as conn:
+            return conn.execute(
+                "SELECT id, ref_id, message_text, attempt_count FROM bale_outbox "
+                "WHERE status = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= ?) "
+                "ORDER BY id LIMIT ?",
+                (now.isoformat(), limit),
+            ).fetchall()
+
+    def mark_bale_message_sent(self, row_id: int) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE bale_outbox SET status = 'sent', sent_at = ? WHERE id = ?",
+                (datetime.now(timezone.utc).isoformat(), row_id),
+            )
+
+    def record_bale_failure(self, row_id: int, error: str, next_attempt_at: datetime) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE bale_outbox SET attempt_count = attempt_count + 1, "
+                "last_error = ?, next_attempt_at = ? WHERE id = ?",
+                (error, next_attempt_at.isoformat(), row_id),
+            )
+
+    def expire_bale_messages(self, created_before: datetime) -> int:
+        with self._connect() as conn:
+            return conn.execute(
+                "UPDATE bale_outbox SET status = 'expired' "
+                "WHERE status = 'pending' AND created_at < ?",
+                (created_before.isoformat(),),
+            ).rowcount
 
     # --- duplicate prevention -------------------------------------------------
 
