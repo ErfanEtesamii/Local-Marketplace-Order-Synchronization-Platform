@@ -2,7 +2,7 @@
 setlocal
 
 rem ============================================================
-rem  Installs the Order Sync Platform as a Windows Service using
+rem  Installs the Order Sync Platform BALE service as a Windows Service using
 rem  NSSM (Non-Sucking Service Manager - https://nssm.cc).
 rem
 rem  Must be run from an elevated (Administrator) command prompt.
@@ -13,7 +13,7 @@ rem      (python -m venv venv && venv\Scripts\pip install -r requirements.txt)
 rem    - a filled-in .env at the project root
 rem ============================================================
 
-set SERVICE_NAME=OrderSyncPlatform
+set SERVICE_NAME=OrderSyncPlatformBale
 set SCRIPT_DIR=%~dp0
 set PROJECT_DIR=%SCRIPT_DIR%..
 set PYTHON_EXE=%PROJECT_DIR%\venv\Scripts\python.exe
@@ -43,10 +43,10 @@ if not exist "%PROJECT_DIR%\.env" (
 if not exist "%LOG_DIR%" mkdir "%LOG_DIR%"
 
 echo Installing service "%SERVICE_NAME%"...
-"%NSSM_EXE%" install %SERVICE_NAME% "%PYTHON_EXE%" "-m src.main"
+"%NSSM_EXE%" install %SERVICE_NAME% "%PYTHON_EXE%" "-m src.bale_main"
 "%NSSM_EXE%" set %SERVICE_NAME% AppDirectory "%PROJECT_DIR%"
-"%NSSM_EXE%" set %SERVICE_NAME% DisplayName "Local Marketplace Order Sync"
-"%NSSM_EXE%" set %SERVICE_NAME% Description "Polls Tapsi Shop, Digikala, Basalam, SnappShop, and Faraz Honar for new orders and syncs them into Didar CRM."
+"%NSSM_EXE%" set %SERVICE_NAME% DisplayName "Local Marketplace Order Sync (Bale)"
+"%NSSM_EXE%" set %SERVICE_NAME% Description "Bale messenger for the Order Sync Platform (sends alerts and reports, does not sync)."
 "%NSSM_EXE%" set %SERVICE_NAME% Start SERVICE_AUTO_START
 
 rem Route stdout/stderr into rotating log files, separate from the
@@ -71,6 +71,6 @@ echo.
 echo Start it now with:
 echo   "%NSSM_EXE%" start %SERVICE_NAME%
 echo.
-echo Or open services.msc and start "Local Marketplace Order Sync" from there.
+echo Or open services.msc and start "Local Marketplace Order Sync (Bale)" from there.
 
 endlocal

@@ -6,7 +6,7 @@ rem Must be run from an elevated (Administrator) command prompt.
 rem Does NOT delete logs, .env, or the local database - only the service
 rem registration itself. Safe to run before reinstalling after an update.
 
-set SERVICE_NAME=OrderSyncPlatform
+set SERVICE_NAME=OrderSyncPlatformBale
 set SCRIPT_DIR=%~dp0
 set NSSM_EXE=%SCRIPT_DIR%nssm.exe
 
