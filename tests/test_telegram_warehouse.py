@@ -23,13 +23,14 @@ def _item(**kw):
 
 def test_message_contents():
     text = TelegramNotifier()._format_new_warehouse_message(_item())
-    assert "ارسال به انبار دیجی‌کالا" in text
+    assert text.startswith("🔴 دیجی‌کالا (ارسال به انبار)\n📦 محصول:\n")
     assert "جعبه دستمال کاغذی" in text
     assert "3,000,000 ریال × 2" in text
     assert "6,000,000 ریال" in text
     assert "377721560" in text
     assert "۲۳:۳۰" in text  # Iran-local time, Persian digits
-    assert text.endswith("#ارسال_به_انبار_دیجی‌کالا")
+    assert text.endswith("۲۳:۳۰")
+    assert "#" not in text and "ثبت موفق" not in text
 
 
 def test_message_without_order_id():

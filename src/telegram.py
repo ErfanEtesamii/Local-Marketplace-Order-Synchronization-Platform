@@ -929,12 +929,10 @@ class TelegramNotifier:
         total = item.unit_price * item.quantity
         when = self._format_jalali_datetime(item.created_at)
         lines = [
-            "🔴 سفارش جدید ارسال به انبار دیجی‌کالا در دیدار ثبت شد",
-            "🛍 پلتفرم:",
             "🔴 دیجی‌کالا (ارسال به انبار)",
             "📦 محصول:",
             f"{item.product_title}",
-            f"   └─ {_format_rial(item.unit_price)} ریال × {item.quantity}",
+            f"└─ {_format_rial(item.unit_price)} ریال × {item.quantity}",
         ]
         if item.order_id:
             lines += ["🔢 شماره سفارش دیجی‌کالا:", f"{item.order_id}"]
@@ -944,8 +942,6 @@ class TelegramNotifier:
             f"{_format_rial(total)} ریال",
             "━━━━━━━━━━━━━━━━━━━━",
             f"🕐 {when}",
-            "🟢 ثبت موفق در دیدار",
-            "#ارسال_به_انبار_دیجی‌کالا",
         ]
         return "\n".join(lines)
 
