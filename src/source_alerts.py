@@ -40,7 +40,7 @@ from src.logger import get_logger
 log = get_logger(__name__)
 
 DEFAULT_ALERT_AFTER_MINUTES = 30
-DEFAULT_REMINDER_MINUTES = 120
+DEFAULT_REMINDER_MINUTES = 12 * 60
 _MAX_ERROR_CHARS = 300
 
 
