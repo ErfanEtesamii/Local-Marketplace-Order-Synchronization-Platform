@@ -1849,7 +1849,7 @@ class TelegramNotifier:
             log.exception("telegram: unexpected error sending %s - queued for retry", description)
             repository.record_notification_failure(ref_id, text, str(exc))
 
-    def retry_pending_notifications(self, repository: Repository, max_attempts: int = 5) -> None:
+    def retry_pending_notifications(self, repository: Repository) -> None:
         """Re-attempt every notification that failed to send on a
         previous poll cycle (see _deliver()). Called once per poll
         cycle from main.py's _poll_cycle - the matching retry path for
@@ -1859,16 +1859,19 @@ class TelegramNotifier:
         by anything else: mark_synced()/mark_deal_notified() already
         ran before the send was even attempted (see notify_new_order()/
         notify_new_deal()), so without this queue a failed send had no
-        path back to the user at all. Gives up (leaves the row in
-        place, logged, but stops retrying) after `max_attempts`, same
-        cutoff convention as get_pending_failures()."""
+        path back to the user at all.
+
+        Retried for 24 hours, however many attempts that takes (a limit of 5
+        attempts used to drop messages after a few minutes of outage). The
+        first failure ends the cycle, so an outage costs one probe per cycle;
+        the failed row moves to the back and cannot block the others."""
         if not self.is_configured():
             return
         if settings.dry_run:
             # DRY_RUN: don't drain the real retry queue with real sends
             # either - see _deliver()'s dry-run branch above.
             return
-        for failure in repository.get_pending_notification_failures(max_attempts=max_attempts):
+        for failure in repository.get_pending_notification_failures():
             try:
                 self._send(failure.message_text)
                 repository.clear_notification_failure(failure.ref_id)
@@ -1883,6 +1886,7 @@ class TelegramNotifier:
                 repository.record_notification_failure(
                     failure.ref_id, failure.message_text, str(exc)
                 )
+                break
             except Exception as exc:  # pragma: no cover - defensive
                 log.exception(
                     "telegram: unexpected error retrying queued notification %s",
@@ -1891,6 +1895,7 @@ class TelegramNotifier:
                 repository.record_notification_failure(
                     failure.ref_id, failure.message_text, str(exc)
                 )
+                break
 
     # ------------------------------------------------------------------
     # Operational alerts (source outages - see src/source_alerts.py)
