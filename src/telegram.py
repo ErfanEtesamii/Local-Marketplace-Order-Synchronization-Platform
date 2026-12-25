@@ -526,6 +526,10 @@ class NewStageBreakdown:
     total: Decimal = Decimal("0")
 
 
+# Separates a queued ref_id from the single recipient it is for.
+_CHAT_MARK = "|chat:"
+
+
 class TelegramNotifier:
     """Send Telegram notifications and reports.
 
@@ -1840,7 +1844,8 @@ class TelegramNotifier:
             log.info("telegram: [DRY_RUN] would send %s (no real message sent)", description)
             return
         try:
-            self._send(text)
+            failed = self._send(text) or []
+            self._queue_failed_recipients(repository, ref_id, text, failed)
             log.info("telegram: sent %s", description)
         except TelegramError as exc:
             log.error("telegram: failed to send %s: %s - queued for retry", description, exc)
@@ -1862,23 +1867,39 @@ class TelegramNotifier:
         path back to the user at all.
 
         Retried for 24 hours, however many attempts that takes (a limit of 5
-        attempts used to drop messages after a few minutes of outage). The
-        first failure ends the cycle, so an outage costs one probe per cycle;
-        the failed row moves to the back and cannot block the others."""
+        attempts used to drop messages after a few minutes of outage). A row
+        for everybody that fails ends the cycle. A row for one recipient that
+        fails only skips that recipient until the next cycle."""
         if not self.is_configured():
             return
         if settings.dry_run:
             # DRY_RUN: don't drain the real retry queue with real sends
             # either - see _deliver()'s dry-run branch above.
             return
+        unreachable: set[str] = set()
         for failure in repository.get_pending_notification_failures():
+            _, mark, target = failure.ref_id.rpartition(_CHAT_MARK)
+            chat_ids = None
+            if mark:
+                if target in unreachable:
+                    continue
+                chat_ids = [c for c in self._chat_ids if str(c) == target]
+                if not chat_ids:  # no longer a configured recipient
+                    repository.clear_notification_failure(failure.ref_id)
+                    continue
             try:
-                self._send(failure.message_text)
+                if chat_ids is None:
+                    failed = self._send(failure.message_text) or []
+                    self._queue_failed_recipients(
+                        repository, failure.ref_id, failure.message_text, failed
+                    )
+                else:
+                    self._send(failure.message_text, chat_ids=chat_ids)
                 repository.clear_notification_failure(failure.ref_id)
                 log.info(
                     "telegram: retry succeeded for queued notification %s", failure.ref_id
                 )
-            except TelegramError as exc:
+            except Exception as exc:
                 log.error(
                     "telegram: retry failed for queued notification %s: %s",
                     failure.ref_id, exc,
@@ -1886,16 +1907,9 @@ class TelegramNotifier:
                 repository.record_notification_failure(
                     failure.ref_id, failure.message_text, str(exc)
                 )
-                break
-            except Exception as exc:  # pragma: no cover - defensive
-                log.exception(
-                    "telegram: unexpected error retrying queued notification %s",
-                    failure.ref_id,
-                )
-                repository.record_notification_failure(
-                    failure.ref_id, failure.message_text, str(exc)
-                )
-                break
+                if not mark:
+                    break  # nobody reachable: stop until the next cycle
+                unreachable.add(target)
 
     # ------------------------------------------------------------------
     # Operational alerts (source outages - see src/source_alerts.py)
@@ -1919,9 +1933,9 @@ class TelegramNotifier:
     # ------------------------------------------------------------------
     # Low-level sender
     # ------------------------------------------------------------------
-    def _send(self, text: str) -> None:
+    def _send(self, text: str, chat_ids: Optional[list] = None) -> list[tuple]:
         """Send a message, plain text (no Markdown parse mode), to every
-        configured recipient in self._chat_ids - every report/message
+        configured recipient in self._chat_ids (or only to `chat_ids`) - every report/message
         format here is an exact literal template, so parsing/escaping
         Markdown would only risk corrupting it.
 
@@ -1933,6 +1947,9 @@ class TelegramNotifier:
         the caller's existing TelegramError handling (logged with the
         order/report context - see notify_new_order() etc.) exactly like
         before there was more than one recipient.
+
+        Returns (chat_id, error) for each recipient that failed while
+        others succeeded, so the caller can queue those for retry.
 
         Every chunk goes out via _post_message() - a plain synchronous
         HTTPS POST (see module docstring). No event loop involved, so
@@ -1959,20 +1976,35 @@ class TelegramNotifier:
 
         any_success = False
         last_exc: Optional[BaseException] = None
-        for chat_id in self._chat_ids:
+        failed: list[tuple] = []
+        for chat_id in (self._chat_ids if chat_ids is None else chat_ids):
             try:
                 for chunk in chunks:
                     self._post_message(chat_id, chunk)
                 any_success = True
             except TelegramError as exc:
                 last_exc = exc
+                failed.append((chat_id, str(exc)))
                 log.error("telegram: failed to send to chat_id=%r: %s", chat_id, exc)
             except Exception as exc:  # pragma: no cover - defensive
                 last_exc = exc
+                failed.append((chat_id, str(exc)))
                 log.exception("telegram: unexpected error sending to chat_id=%r", chat_id)
 
         if not any_success and last_exc is not None:
             raise last_exc
+        return failed
+
+    @staticmethod
+    def _queue_failed_recipients(
+        repository: Repository, ref_id: str, text: str, failed: list
+    ) -> None:
+        """One retry row per recipient that missed the message, so a retry
+        never sends it again to those who already have it."""
+        for chat_id, error in failed:
+            repository.record_notification_failure(
+                f"{ref_id}{_CHAT_MARK}{chat_id}", text, error
+            )
 
     @default_retry()
     def _post(self, client: httpx.Client, method: str, **json_body) -> dict:
