@@ -68,11 +68,20 @@ def raise_for_status_with_body(resp: httpx.Response) -> None:
 def default_retry():
     """
     Standard retry decorator used by every external API client here:
-    up to 3 attempts, exponential backoff (1s, 2s, 4s, capped at 10s).
+    up to 5 attempts, exponential backoff (1s, 2s, 4s, 8s, capped at 20s).
+
+    Raised from 3/≤10s (2026-12) after repeated "[WinError 10054] An
+    existing connection was forcibly closed by the remote host" failures
+    against Digikala: the remote side (load balancer / idle keep-alive
+    timeout) resets the TCP connection faster than the old 3-attempt/~7s
+    budget could ride out, which then surfaced as a hard failure all the
+    way up to the customer-SMS batch (see sms_batch.py's status-check
+    handling). 5 attempts / up to ~35s gives transient resets more room
+    to clear before giving up.
     """
     return retry(
         reraise=True,
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=1, max=10),
+        stop=stop_after_attempt(5),
+        wait=wait_exponential(multiplier=1, min=1, max=20),
         retry=retry_if_exception(is_retryable_http_error),
     )

@@ -256,6 +256,16 @@ class DigikalaAdapter(NearbyStoresMixin, MarketplaceAdapter):
             base_url=self._config.base_url,
             headers={"content-type": "application/json", "User-Agent": DIGIKALA_USER_AGENT},
             timeout=30.0,
+            # 2026-12: repeated "[WinError 10054] An existing connection was
+            # forcibly closed by the remote host" on reused keep-alive
+            # connections - Digikala's side (server/load balancer) was
+            # closing idle pooled connections sooner than httpx's default
+            # keepalive_expiry (5s) assumes, so a connection handed back out
+            # of the pool was sometimes already dead on the remote end.
+            # keepalive_expiry=3.0 recycles connections before that can
+            # happen; max_keepalive_connections=5 keeps the pool small since
+            # this client only ever talks to one host.
+            limits=httpx.Limits(max_keepalive_connections=5, keepalive_expiry=3.0),
         )
         # 2026-09 discount-enrichment fix (client report "تخفیف کالا ثبت
         # نمیشه" - see _fetch_variant_promotion's docstring for the full
