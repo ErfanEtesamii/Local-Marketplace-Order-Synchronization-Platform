@@ -13,7 +13,6 @@ Digikala's current active list.
 from __future__ import annotations
 
 import argparse
-import json
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -40,10 +39,10 @@ def image_urls_from_logs(log_dir: Path) -> dict[str, str]:
 
 def probe(deal_id: str) -> None:
     client = DidarActivityClient()
-    for is_done in (False, True):
-        body = {"Criteria": {"DealId": deal_id, "IsDone": is_done}, "From": 0, "Limit": 100}
-        print(f"--- IsDone={is_done}")
-        print(json.dumps(client._post("/activity/search", json=body), ensure_ascii=False, indent=1)[:6000])
+    rows = client.search_deal_activities(deal_id).get("Response", {}).get("List", [])
+    for row in rows:  # no contact data printed
+        print(row.get("Title"), "| IsDone:", row.get("IsDone"),
+              "| files:", len(row.get("Attachments") or []))
     activities = client.find_ship_activities(deal_id)
     if activities is None:
         print("RESULT: could not verify (search response not understood)")

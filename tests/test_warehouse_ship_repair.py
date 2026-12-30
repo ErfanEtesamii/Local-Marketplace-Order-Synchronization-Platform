@@ -1,4 +1,5 @@
 """Download retry, the pending-repair queue and the "already has a photo" guard."""
+import json
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
@@ -113,3 +114,14 @@ def test_attachment_verdicts():
     assert activity_has_attachment({"Attachments": [1]}) is True
     assert activity_has_attachment({"Attachments": []}) is False
     assert activity_has_attachment({"Attachments": None}) is None
+
+
+@respx.mock
+def test_search_sends_deal_id_at_the_top_level():
+    route = respx.post("https://app.didar.me/api/activity/search").mock(return_value=httpx.Response(
+        200, json={"Response": {"List": [
+            {"Id": "a", "DealId": "d1", "Title": "ارسال محصول", "Attachments": []}]}}))
+    rows = DidarActivityClient(config=_ACTIVITY_CFG).find_ship_activities("d1")
+    assert [r["Id"] for r in rows] == ["a"]
+    sent = json.loads(route.calls.last.request.content)
+    assert sent["DealId"] == "d1" and "DealId" not in sent["Criteria"]

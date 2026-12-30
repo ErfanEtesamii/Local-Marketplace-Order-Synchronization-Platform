@@ -331,39 +331,39 @@ class DidarActivityClient:
                 all_ok = False
         return all_ok
 
+    def search_deal_activities(self, deal_id: str) -> dict:
+        """Raw /activity/search response for one deal.
+
+        DealId goes at the TOP LEVEL of the body. Inside Criteria Didar
+        silently ignores it and returns everybody's activities
+        (confirmed live, 2026-12).
+        """
+        body = {"DealId": deal_id, "Criteria": {}, "From": 0, "Limit": 100}
+        return self._post("/activity/search", json=body)
+
     def find_ship_activities(self, deal_id: str) -> list[dict] | None:
         """The deal's existing "ارسال محصول" activities, read from Didar.
 
         None means "could not verify" (request failed, unexpected shape,
         or the DealId filter was not honoured) and is NOT the same as
         []: callers must not create or attach anything on None.
-
-        Asked twice (open and done), so an activity the team has already
-        ticked off is never mistaken for a missing one.
         """
-        found: dict[str, dict] = {}
-        ship_type = self._activity_type_id("activity_type_ship_id")
-        for is_done in (False, True):
-            body = {
-                "Criteria": {"DealId": deal_id, "IsDone": is_done},
-                "From": 0,
-                "Limit": 100,
-            }
-            try:
-                rows = _rows_of_search(self._post("/activity/search", json=body))
-            except Exception:
-                log.warning("didar: activity search failed for deal %s", deal_id, exc_info=True)
+        try:
+            rows = _rows_of_search(self.search_deal_activities(deal_id))
+        except Exception:
+            log.warning("didar: activity search failed for deal %s", deal_id, exc_info=True)
+            return None
+        if rows is None or len(rows) >= 100:
+            return None
+        ship_type = self._activity_type_id("activity_type_ship_id").lower()
+        found = []
+        for row in rows:
+            if str(row.get("DealId", "")).lower() != deal_id.lower() or not row.get("Id"):
                 return None
-            if rows is None or len(rows) >= 100:
-                return None
-            for row in rows:
-                if str(row.get("DealId", "")).lower() != deal_id.lower() or not row.get("Id"):
-                    return None
-                type_id = str(row.get("ActivityTypeId", "")).lower()
-                is_ship = bool(ship_type) and type_id == ship_type.lower()
-                if is_ship or str(row.get("Title", "")).strip() == SHIP_ACTIVITY_TITLE:
-                    found[str(row["Id"])] = row
-        return list(found.values())
+            is_ship = bool(ship_type) and str(row.get("ActivityTypeId", "")).lower() == ship_type
+            if is_ship or str(row.get("Title", "")).strip() == SHIP_ACTIVITY_TITLE:
+                found.append(row)
+        return found
 
     def create_ship_only_activity(
         self,
