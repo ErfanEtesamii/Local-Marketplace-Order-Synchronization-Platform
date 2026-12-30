@@ -1044,6 +1044,9 @@ class FakeWarehouseAdapter:
 
 
 class FakeWarehouseService:
+    def process_pending_repairs(self):
+        pass
+
     def __init__(self, fail_for: set[str] | None = None):
         self._fail_for = set(fail_for or ())
         self.synced: list = []

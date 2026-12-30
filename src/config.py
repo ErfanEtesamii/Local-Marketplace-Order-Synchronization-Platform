@@ -540,6 +540,12 @@ class Settings:
     digikala_warehouse_enabled: bool = field(
         default_factory=lambda: _get("DIGIKALA_WAREHOUSE_ENABLED", "false").lower() == "true"
     )
+    # Retry pass for FBD ship activities/photos that failed. Off until
+    # scripts/repair_warehouse_ship_photos.py --probe has confirmed that
+    # Didar's activity search shows existing attachments.
+    digikala_warehouse_repair_enabled: bool = field(
+        default_factory=lambda: _get("DIGIKALA_WAREHOUSE_REPAIR_ENABLED", "false").lower() == "true"
+    )
     # Proactive Digikala access-token refresh lead time (2026-09 token fix).
     # The Digikala adapters (digikala.py, digikala2.py, digikala_warehouse.py)
     # refresh the access token while it still has less than this many

@@ -282,8 +282,9 @@ class DidarActivityClient:
         activity_id: str,
         attachments: list[tuple[bytes, str, str]],
         deal_id: str = "",
-    ) -> None:
+    ) -> bool:
         """Attach every photo of an order to one Activity. Never raises.
+        Returns True only if every photo was uploaded.
 
         BUGFIX (2026-09, Digikala #375267085 / shipment 383265431 and
         shipment 382264825): for a 2-product order only the FIRST photo
@@ -298,7 +299,7 @@ class DidarActivityClient:
         failure here degrades to the old behavior at worst.
         """
         if not attachments:
-            return
+            return True
 
         if len(attachments) > 1:
             try:
@@ -309,7 +310,7 @@ class DidarActivityClient:
                     ", ".join(name for _, name, _ in attachments),
                     activity_id,
                 )
-                return
+                return True
             except Exception:
                 log.warning(
                     "didar: attaching %d photos to activity %s in one request failed - "
@@ -317,6 +318,7 @@ class DidarActivityClient:
                     len(attachments), activity_id, exc_info=True,
                 )
 
+        all_ok = True
         for attachment in attachments:
             try:
                 self._attach_with_retry(activity_id, attachment)
@@ -326,14 +328,52 @@ class DidarActivityClient:
                     "(deal %s) - continuing with the rest of this order's photos",
                     attachment[1], activity_id, deal_id,
                 )
+                all_ok = False
+        return all_ok
+
+    def find_ship_activities(self, deal_id: str) -> list[dict] | None:
+        """The deal's existing "ارسال محصول" activities, read from Didar.
+
+        None means "could not verify" (request failed, unexpected shape,
+        or the DealId filter was not honoured) and is NOT the same as
+        []: callers must not create or attach anything on None.
+
+        Asked twice (open and done), so an activity the team has already
+        ticked off is never mistaken for a missing one.
+        """
+        found: dict[str, dict] = {}
+        ship_type = self._activity_type_id("activity_type_ship_id")
+        for is_done in (False, True):
+            body = {
+                "Criteria": {"DealId": deal_id, "IsDone": is_done},
+                "From": 0,
+                "Limit": 100,
+            }
+            try:
+                rows = _rows_of_search(self._post("/activity/search", json=body))
+            except Exception:
+                log.warning("didar: activity search failed for deal %s", deal_id, exc_info=True)
+                return None
+            if rows is None or len(rows) >= 100:
+                return None
+            for row in rows:
+                if str(row.get("DealId", "")).lower() != deal_id.lower() or not row.get("Id"):
+                    return None
+                type_id = str(row.get("ActivityTypeId", "")).lower()
+                is_ship = bool(ship_type) and type_id == ship_type.lower()
+                if is_ship or str(row.get("Title", "")).strip() == SHIP_ACTIVITY_TITLE:
+                    found[str(row["Id"])] = row
+        return list(found.values())
 
     def create_ship_only_activity(
         self,
         deal_id: str,
         due_date: datetime,
         ship_attachments: list[tuple[bytes, str, str]] | None = None,
-    ) -> None:
+    ) -> tuple[str | None, bool]:
         """
+        Returns (activity_id or None, whether all given photos uploaded).
+
         The single "ارسال محصول" Activity for a Digikala FBD deal
         ("ارسال به انبار دیجی‌کالا" - see
         src/marketplaces/warehouse_base.py), with the product photo(s)
@@ -374,7 +414,7 @@ class DidarActivityClient:
                 "(see DidarConfig.activity_type_ship_id / .env.example)",
                 SHIP_ACTIVITY_TITLE, deal_id,
             )
-            return
+            return None, False
 
         try:
             activity_id = self.create_activity(
@@ -389,9 +429,10 @@ class DidarActivityClient:
                 "the deal itself is already created and stays",
                 SHIP_ACTIVITY_TITLE, deal_id,
             )
-            return
+            return None, False
 
-        self.attach_photos_to_activity(activity_id, ship_attachments or [], deal_id=deal_id)
+        attached = self.attach_photos_to_activity(activity_id, ship_attachments or [], deal_id=deal_id)
+        return activity_id, attached
 
     def create_post_sale_checklist(
         self,
@@ -493,6 +534,35 @@ class DidarActivityClient:
 
 def _fmt(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + f"{dt.microsecond // 1000:03d}Z"
+
+
+_ATTACHMENT_LIST_KEYS = ("Attachments", "AttachedFiles", "Files", "ActivityAttachments")
+_ATTACHMENT_COUNT_KEYS = ("AttachmentCount", "AttachmentsCount", "FileCount", "HasAttachment")
+
+
+def _rows_of_search(payload) -> list[dict] | None:
+    """Rows of an /activity/search response, or None if unrecognised."""
+    if not isinstance(payload, dict) or payload.get("Error"):
+        return None
+    data = payload.get("Response")
+    if isinstance(data, dict):
+        data = next((data[k] for k in ("List", "Items", "Activities") if isinstance(data.get(k), list)), None)
+    if not isinstance(data, list) or not all(isinstance(r, dict) for r in data):
+        return None
+    # Some Didar endpoints wrap each row as {"Activity": {...}, ...}.
+    return [{**r, **r["Activity"]} if isinstance(r.get("Activity"), dict) else r for r in data]
+
+
+def activity_has_attachment(row: dict) -> bool | None:
+    """True / False, or None when the row says nothing either way."""
+    verdict = None
+    for key in _ATTACHMENT_LIST_KEYS + _ATTACHMENT_COUNT_KEYS:
+        value = row.get(key)
+        if isinstance(value, (list, int)):
+            if value:
+                return True
+            verdict = False
+    return verdict
 
 
 def _extract_activity_id(payload: dict) -> str:

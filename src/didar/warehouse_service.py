@@ -33,13 +33,15 @@ FLOW, in order:
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+import time
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
 import httpx
 
 from src.config import settings
-from src.didar.activity_client import DidarActivityClient
+from src.db.repository import Repository
+from src.didar.activity_client import DidarActivityClient, activity_has_attachment
 from src.didar.deal_client import DidarDealClient
 from src.logger import get_logger
 from src.marketplaces.warehouse_base import WarehouseShipmentItem
@@ -54,15 +56,28 @@ log = get_logger(__name__)
 # documented, client-approved default.
 _DEFAULT_SHIP_DELAY = timedelta(days=2)
 
+# Waits (seconds) between photo download attempts - the image CDN fails
+# intermittently from the client's server (DNS / connection reset).
+_DOWNLOAD_RETRY_DELAYS = (2.0, 5.0, 10.0)
+_sleep = time.sleep
+
+# Pending-repair queue: exponential backoff, then give up.
+_REPAIR_FIRST_DELAY = timedelta(minutes=5)
+_REPAIR_MAX_DELAY = timedelta(hours=6)
+_REPAIR_GIVE_UP_AFTER = timedelta(days=7)
+_REPAIR_BATCH = 5
+
 
 class DidarWarehouseSyncService:
     def __init__(
         self,
         deal_client: DidarDealClient | None = None,
         activity_client: DidarActivityClient | None = None,
+        repository: Repository | None = None,
     ) -> None:
         self._deals = deal_client or DidarDealClient()
         self._activities = activity_client or DidarActivityClient()
+        self._repo = repository
 
     def sync_shipment(self, item: WarehouseShipmentItem) -> str:
         """Create (or find) this FBD item's Didar Deal and return its Id."""
@@ -73,6 +88,10 @@ class DidarWarehouseSyncService:
                 "deal or a second ship activity",
                 item.source_shipment_id, existing_deal_id,
             )
+            # The earlier run may have died before the activity: queue a
+            # check (the repair pass asks Didar before touching anything).
+            if not settings.dry_run:
+                self._enqueue(item, existing_deal_id)
             return existing_deal_id
 
         if settings.dry_run:
@@ -96,13 +115,94 @@ class DidarWarehouseSyncService:
             item.source_shipment_id, item.order_id, deal_id,
         )
 
-        # Fire-and-forget from here on - see this module's docstring.
-        self._activities.create_ship_only_activity(
+        # Queued BEFORE the attempt and cleared only on full success, so
+        # neither an error nor a service restart can lose it.
+        self._enqueue(item, deal_id)
+        images = _fetch_warehouse_product_images(item)
+        activity_id, attached = self._activities.create_ship_only_activity(
             deal_id=deal_id,
             due_date=_ship_due_date(item),
-            ship_attachments=_fetch_warehouse_product_images(item),
-        )
+            ship_attachments=images,
+        ) or (None, False)
+        if self._repo is not None and activity_id:
+            if attached and (images or not item.product_image_url):
+                self._repo.finish_ship_repair(item.source, item.source_shipment_id)
+            else:
+                self._repo.set_ship_repair_activity(item.source, item.source_shipment_id, activity_id)
         return deal_id
+
+    def _enqueue(self, item: WarehouseShipmentItem, deal_id: str) -> None:
+        if self._repo is None:
+            return
+        self._repo.enqueue_ship_repair(
+            item.source, item.source_shipment_id, deal_id,
+            image_url=item.product_image_url,
+            due_date=_ship_due_date(item),
+            next_attempt_at=datetime.now(timezone.utc) + _REPAIR_FIRST_DELAY,
+        )
+
+    def process_pending_repairs(self) -> None:
+        """Retry queued activities/photos. Never raises."""
+        if self._repo is None or settings.dry_run or not settings.digikala_warehouse_repair_enabled:
+            return
+        now = datetime.now(timezone.utc)
+        for row in self._repo.get_due_ship_repairs(now, _REPAIR_BATCH):
+            try:
+                status = self.repair(row, apply=True)
+            except Exception as exc:  # noqa: BLE001 - must not break the poll
+                status = f"error: {type(exc).__name__}: {exc}"
+            item_id = row["source_shipment_id"]
+            if status in ("has_photo", "repaired", "no_image"):
+                self._repo.finish_ship_repair(row["source"], item_id)
+                log.info("didar: FBD item %s ship activity repair finished (%s)", item_id, status)
+            elif now - datetime.fromisoformat(row["created_at"]) > _REPAIR_GIVE_UP_AFTER:
+                self._repo.finish_ship_repair(row["source"], item_id)
+                log.error(
+                    "didar: giving up on FBD item %s (deal %s) after %s - fix it by hand (%s)",
+                    item_id, row["didar_deal_id"], _REPAIR_GIVE_UP_AFTER, status,
+                )
+            else:
+                delay = min(_REPAIR_FIRST_DELAY * 2 ** min(row["attempts"], 10), _REPAIR_MAX_DELAY)
+                self._repo.postpone_ship_repair(row["source"], item_id, now + delay, status)
+                log.warning("didar: FBD item %s repair not done (%s), next try in %s", item_id, status, delay)
+
+    def repair(self, row: dict, apply: bool) -> str:
+        """Bring one deal's ship activity up to date, touching nothing
+        that already has a file. With apply=False only reads Didar."""
+        url = row["image_url"]
+        images = []
+        if url and apply:
+            # Downloaded BEFORE asking Didar, so the "already has a
+            # photo?" answer is as fresh as possible when we upload.
+            images = _download_image(url, row["source_shipment_id"])
+        activities = self._activities.find_ship_activities(row["didar_deal_id"])
+        if activities is None:
+            return "unverified"
+        states = [activity_has_attachment(a) for a in activities]
+        if True in states:
+            return "has_photo"
+        if None in states and url:
+            return "unverified"
+        if activities and not url:
+            return "no_image"
+        if not apply:
+            return "needs_photo" if activities else "needs_activity"
+        if url and not images:
+            return "download_failed"
+        if activities:
+            activity_id = str(activities[0]["Id"])
+            attached = self._activities.attach_photos_to_activity(
+                activity_id, images, deal_id=row["didar_deal_id"]
+            )
+        else:
+            activity_id, attached = self._activities.create_ship_only_activity(
+                deal_id=row["didar_deal_id"],
+                due_date=datetime.fromisoformat(row["due_date"]),
+                ship_attachments=images,
+            )
+            if not activity_id:
+                return "activity_failed"
+        return "repaired" if attached else "upload_failed"
 
 
 def _ship_due_date(item: WarehouseShipmentItem) -> datetime:
@@ -147,18 +247,26 @@ def _fetch_warehouse_product_images(
     """
     if not item.product_image_url:
         return []
+    return _download_image(item.product_image_url, item.source_shipment_id)
 
-    url = item.product_image_url
-    try:
-        resp = httpx.get(url, timeout=30.0, follow_redirects=True)
-        resp.raise_for_status()
-    except Exception:
-        log.exception(
-            "didar: failed to download product image %r for FBD item %s - "
-            "continuing without a ship attachment",
-            url, item.source_shipment_id,
-        )
-        return []
+
+def _download_image(url: str, item_id: str) -> list[tuple[bytes, str, str]]:
+    delays = list(_DOWNLOAD_RETRY_DELAYS)
+    while True:
+        try:
+            resp = httpx.get(url, timeout=30.0, follow_redirects=True)
+            resp.raise_for_status()
+            break
+        except Exception as exc:
+            if not delays:
+                log.exception(
+                    "didar: failed to download product image %r for FBD item %s - "
+                    "continuing without a ship attachment",
+                    url, item_id,
+                )
+                return []
+            log.warning("didar: image download for FBD item %s failed (%s), retrying", item_id, exc)
+            _sleep(delays.pop(0))
 
     content_type = resp.headers.get("content-type", "application/octet-stream").split(";")[0]
     path = urlparse(url).path

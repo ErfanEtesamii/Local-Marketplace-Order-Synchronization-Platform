@@ -161,7 +161,7 @@ class SyncEngine:
         # and the Telegram reports untouched by this source).
         self._warehouse_adapters = {a.name: a for a in (warehouse_adapters or [])}
         self._warehouse_service = warehouse_service or (
-            DidarWarehouseSyncService() if self._warehouse_adapters else None
+            DidarWarehouseSyncService(repository=self._repo) if self._warehouse_adapters else None
         )
 
     @property
@@ -181,6 +181,8 @@ class SyncEngine:
             self._sync_source(adapter)
         for warehouse_adapter in self._warehouse_adapters.values():
             self._sync_warehouse_source(warehouse_adapter)
+        if self._warehouse_adapters:
+            self._warehouse_service.process_pending_repairs()
         self.retry_pending_failures()
         # Send any پیامک ۱ whose time has come (no-op unless
         # CUSTOMER_SMS_ENABLED=true and the gateway is configured).

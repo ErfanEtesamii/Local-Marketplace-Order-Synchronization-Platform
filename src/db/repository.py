@@ -248,6 +248,20 @@ CREATE TABLE IF NOT EXISTS synced_warehouse_shipments (
     PRIMARY KEY (source, source_shipment_id)
 );
 
+CREATE TABLE IF NOT EXISTS warehouse_ship_repairs (
+    source              TEXT NOT NULL,
+    source_shipment_id  TEXT NOT NULL,
+    didar_deal_id       TEXT NOT NULL,
+    image_url           TEXT,
+    due_date            TEXT NOT NULL,
+    created_at          TEXT NOT NULL,
+    next_attempt_at     TEXT NOT NULL,
+    attempts            INTEGER NOT NULL DEFAULT 0,
+    last_error          TEXT,
+    done_at             TEXT,
+    PRIMARY KEY (source, source_shipment_id)
+);
+
 CREATE TABLE IF NOT EXISTS snappshop_notes_added (
     platform        TEXT NOT NULL,
     source_order_id TEXT NOT NULL,
@@ -741,6 +755,65 @@ class Repository:
                 (source, source_shipment_id),
             ).fetchone()
         return row is not None
+
+    # -- warehouse ship activity / photo repair queue --------------------
+
+    def enqueue_ship_repair(
+        self, source, source_shipment_id, didar_deal_id, image_url, due_date, next_attempt_at
+    ) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO warehouse_ship_repairs (source, source_shipment_id, "
+                "didar_deal_id, image_url, due_date, created_at, next_attempt_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (source, source_shipment_id, didar_deal_id, image_url, due_date.isoformat(),
+                 datetime.now(timezone.utc).isoformat(), next_attempt_at.isoformat()),
+            )
+
+    def set_ship_repair_activity(self, source, source_shipment_id, activity_id) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE warehouse_ship_repairs SET last_error = ? "
+                "WHERE source = ? AND source_shipment_id = ?",
+                (f"photo pending on activity {activity_id}", source, source_shipment_id),
+            )
+
+    def get_due_ship_repairs(self, now, limit: int) -> list[dict]:
+        columns = ("source", "source_shipment_id", "didar_deal_id", "image_url",
+                   "due_date", "created_at", "attempts")
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT {', '.join(columns)} FROM warehouse_ship_repairs "
+                "WHERE done_at IS NULL AND next_attempt_at <= ? ORDER BY next_attempt_at LIMIT ?",
+                (now.isoformat(), limit),
+            ).fetchall()
+        return [{c: row[i] for i, c in enumerate(columns)} for row in rows]
+
+    def postpone_ship_repair(self, source, source_shipment_id, next_attempt_at, error: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE warehouse_ship_repairs SET attempts = attempts + 1, next_attempt_at = ?, "
+                "last_error = ? WHERE source = ? AND source_shipment_id = ?",
+                (next_attempt_at.isoformat(), error[:300], source, source_shipment_id),
+            )
+
+    def finish_ship_repair(self, source, source_shipment_id) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE warehouse_ship_repairs SET done_at = ? "
+                "WHERE source = ? AND source_shipment_id = ?",
+                (datetime.now(timezone.utc).isoformat(), source, source_shipment_id),
+            )
+
+    def get_warehouse_shipments_since(self, since) -> list[tuple[str, str, str, str]]:
+        """(source, item id, deal id, synced_at) for the backfill script."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT source, source_shipment_id, didar_deal_id, synced_at "
+                "FROM synced_warehouse_shipments WHERE synced_at >= ? ORDER BY synced_at",
+                (since.isoformat(),),
+            ).fetchall()
+        return [tuple(r) for r in rows]
 
     def mark_warehouse_shipment_synced(
         self,
