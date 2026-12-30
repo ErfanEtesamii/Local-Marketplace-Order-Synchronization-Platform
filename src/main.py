@@ -194,6 +194,7 @@ def run_forever() -> None:
     engine, repository = build_engine()
     scheduler = BlockingScheduler(timezone="UTC")
     telegram = TelegramNotifier()
+    telegram.outbox_repository = repository
     outage_alerter = SourceOutageAlerter(engine.source_status, telegram.send_alert)
     # Separate instance from the one SyncEngine builds for itself -
     # same tradeoff (and same reason) as `telegram` above: the object

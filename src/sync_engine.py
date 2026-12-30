@@ -134,6 +134,7 @@ class SyncEngine:
         # each currently-pending order once more, which is harmless.
         self._recheck_skip_logged: set[tuple[str, str]] = set()
         self._telegram = TelegramNotifier()
+        self._telegram.outbox_repository = repository
         # Express-order SMS alert (2026-09 - see src/modir_payamak.py).
         # Injectable, unlike self._telegram above, purely so tests can
         # pass a fake without touching env vars or the network; the

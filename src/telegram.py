@@ -131,6 +131,7 @@ from typing import TYPE_CHECKING, Optional, Union
 import httpx
 import jdatetime
 
+from src import bale_outbox
 from src.config import settings
 from src.db.repository import Repository
 from src.didar.deal_channel_report import DealChannelReport, DealReportError, format_channel_report
@@ -525,6 +526,10 @@ class NewStageBreakdown:
     total: Decimal = Decimal("0")
 
 
+# Separates a queued ref_id from the single recipient it is for.
+_CHAT_MARK = "|chat:"
+
+
 class TelegramNotifier:
     """Send Telegram notifications and reports.
 
@@ -548,6 +553,8 @@ class TelegramNotifier:
         self._didar_client: Optional["DidarDealClient"] = None
         # Manual customer-SMS flow (src/sms_batch.py), attached by main.py.
         self.sms_batch = None
+        # Set by SyncEngine / main.py so send_alert() can also queue for Bale.
+        self.outbox_repository = None
 
     def close(self) -> None:
         """Release the underlying HTTP connection pool. Optional - the
@@ -804,6 +811,12 @@ class TelegramNotifier:
         credentials are actually present, so the next poll cycle's
         retry_pending_notifications() (which re-checks is_configured()
         itself) delivers it as soon as Telegram is reachable again."""
+        # Before the Telegram checks: Bale must not depend on Telegram being up.
+        bale_outbox.mirror(
+            repository,
+            f"order:{order.source}:{order.source_order_id}",
+            lambda: self._format_new_order_message(order),
+        )
         if not self.is_configured():
             if self._has_credentials():
                 message = self._format_new_order_message(order)
@@ -908,6 +921,9 @@ class TelegramNotifier:
             f"warehouse notification for {item.source} item "
             f"{item.source_shipment_id} (deal {deal_id})"
         )
+        bale_outbox.mirror(
+            repository, ref_id, lambda: self._format_new_warehouse_message(item)
+        )
         try:
             if not self.is_configured():
                 if self._has_credentials():
@@ -976,6 +992,9 @@ class TelegramNotifier:
         message - see that method's docstring for the confirmed
         production incident this addresses.
         """
+        bale_outbox.mirror(
+            repository, f"deal:{deal.deal_id}", lambda: self._format_new_deal_message(deal)
+        )
         if not self.is_configured():
             if self._has_credentials():
                 message = self._format_new_deal_message(deal)
@@ -1825,7 +1844,8 @@ class TelegramNotifier:
             log.info("telegram: [DRY_RUN] would send %s (no real message sent)", description)
             return
         try:
-            self._send(text)
+            failed = self._send(text) or []
+            self._queue_failed_recipients(repository, ref_id, text, failed)
             log.info("telegram: sent %s", description)
         except TelegramError as exc:
             log.error("telegram: failed to send %s: %s - queued for retry", description, exc)
@@ -1834,7 +1854,7 @@ class TelegramNotifier:
             log.exception("telegram: unexpected error sending %s - queued for retry", description)
             repository.record_notification_failure(ref_id, text, str(exc))
 
-    def retry_pending_notifications(self, repository: Repository, max_attempts: int = 5) -> None:
+    def retry_pending_notifications(self, repository: Repository) -> None:
         """Re-attempt every notification that failed to send on a
         previous poll cycle (see _deliver()). Called once per poll
         cycle from main.py's _poll_cycle - the matching retry path for
@@ -1844,23 +1864,42 @@ class TelegramNotifier:
         by anything else: mark_synced()/mark_deal_notified() already
         ran before the send was even attempted (see notify_new_order()/
         notify_new_deal()), so without this queue a failed send had no
-        path back to the user at all. Gives up (leaves the row in
-        place, logged, but stops retrying) after `max_attempts`, same
-        cutoff convention as get_pending_failures()."""
+        path back to the user at all.
+
+        Retried for 24 hours, however many attempts that takes (a limit of 5
+        attempts used to drop messages after a few minutes of outage). A row
+        for everybody that fails ends the cycle. A row for one recipient that
+        fails only skips that recipient until the next cycle."""
         if not self.is_configured():
             return
         if settings.dry_run:
             # DRY_RUN: don't drain the real retry queue with real sends
             # either - see _deliver()'s dry-run branch above.
             return
-        for failure in repository.get_pending_notification_failures(max_attempts=max_attempts):
+        unreachable: set[str] = set()
+        for failure in repository.get_pending_notification_failures():
+            _, mark, target = failure.ref_id.rpartition(_CHAT_MARK)
+            chat_ids = None
+            if mark:
+                if target in unreachable:
+                    continue
+                chat_ids = [c for c in self._chat_ids if str(c) == target]
+                if not chat_ids:  # no longer a configured recipient
+                    repository.clear_notification_failure(failure.ref_id)
+                    continue
             try:
-                self._send(failure.message_text)
+                if chat_ids is None:
+                    failed = self._send(failure.message_text) or []
+                    self._queue_failed_recipients(
+                        repository, failure.ref_id, failure.message_text, failed
+                    )
+                else:
+                    self._send(failure.message_text, chat_ids=chat_ids)
                 repository.clear_notification_failure(failure.ref_id)
                 log.info(
                     "telegram: retry succeeded for queued notification %s", failure.ref_id
                 )
-            except TelegramError as exc:
+            except Exception as exc:
                 log.error(
                     "telegram: retry failed for queued notification %s: %s",
                     failure.ref_id, exc,
@@ -1868,14 +1907,9 @@ class TelegramNotifier:
                 repository.record_notification_failure(
                     failure.ref_id, failure.message_text, str(exc)
                 )
-            except Exception as exc:  # pragma: no cover - defensive
-                log.exception(
-                    "telegram: unexpected error retrying queued notification %s",
-                    failure.ref_id,
-                )
-                repository.record_notification_failure(
-                    failure.ref_id, failure.message_text, str(exc)
-                )
+                if not mark:
+                    break  # nobody reachable: stop until the next cycle
+                unreachable.add(target)
 
     # ------------------------------------------------------------------
     # Operational alerts (source outages - see src/source_alerts.py)
@@ -1884,6 +1918,9 @@ class TelegramNotifier:
         """Best-effort plain-text alert to every configured recipient.
         Returns True only if it was actually delivered to at least one
         chat, so the caller can retry on the next cycle otherwise."""
+        bale_outbox.mirror(
+            self.outbox_repository, bale_outbox.alert_ref(text), lambda: text
+        )
         try:
             if not self.is_configured():
                 return False
@@ -1896,9 +1933,9 @@ class TelegramNotifier:
     # ------------------------------------------------------------------
     # Low-level sender
     # ------------------------------------------------------------------
-    def _send(self, text: str) -> None:
+    def _send(self, text: str, chat_ids: Optional[list] = None) -> list[tuple]:
         """Send a message, plain text (no Markdown parse mode), to every
-        configured recipient in self._chat_ids - every report/message
+        configured recipient in self._chat_ids (or only to `chat_ids`) - every report/message
         format here is an exact literal template, so parsing/escaping
         Markdown would only risk corrupting it.
 
@@ -1910,6 +1947,9 @@ class TelegramNotifier:
         the caller's existing TelegramError handling (logged with the
         order/report context - see notify_new_order() etc.) exactly like
         before there was more than one recipient.
+
+        Returns (chat_id, error) for each recipient that failed while
+        others succeeded, so the caller can queue those for retry.
 
         Every chunk goes out via _post_message() - a plain synchronous
         HTTPS POST (see module docstring). No event loop involved, so
@@ -1936,20 +1976,35 @@ class TelegramNotifier:
 
         any_success = False
         last_exc: Optional[BaseException] = None
-        for chat_id in self._chat_ids:
+        failed: list[tuple] = []
+        for chat_id in (self._chat_ids if chat_ids is None else chat_ids):
             try:
                 for chunk in chunks:
                     self._post_message(chat_id, chunk)
                 any_success = True
             except TelegramError as exc:
                 last_exc = exc
+                failed.append((chat_id, str(exc)))
                 log.error("telegram: failed to send to chat_id=%r: %s", chat_id, exc)
             except Exception as exc:  # pragma: no cover - defensive
                 last_exc = exc
+                failed.append((chat_id, str(exc)))
                 log.exception("telegram: unexpected error sending to chat_id=%r", chat_id)
 
         if not any_success and last_exc is not None:
             raise last_exc
+        return failed
+
+    @staticmethod
+    def _queue_failed_recipients(
+        repository: Repository, ref_id: str, text: str, failed: list
+    ) -> None:
+        """One retry row per recipient that missed the message, so a retry
+        never sends it again to those who already have it."""
+        for chat_id, error in failed:
+            repository.record_notification_failure(
+                f"{ref_id}{_CHAT_MARK}{chat_id}", text, error
+            )
 
     @default_retry()
     def _post(self, client: httpx.Client, method: str, **json_body) -> dict:
