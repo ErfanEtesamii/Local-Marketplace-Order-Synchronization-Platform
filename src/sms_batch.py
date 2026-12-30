@@ -650,6 +650,7 @@ class SmsBatchController:
             "routes": {"local": 0, "cloud": 0},
             "started_at": now.isoformat(),
             "last_send_at": None,
+            "status_check_fails": 0,  # consecutive network/API errors re-checking order status
         }
         self._save(repo, state)
         self._apply_route(state)
@@ -1209,8 +1210,32 @@ class SmsBatchController:
             try:
                 reason = self._status_check(platform, order_id)
             except Exception as exc:
-                self._finish(repo, state, f"وضعیت سفارش {order_id} ({platform}) قابل بررسی نبود: {exc}")
-                return
+                # Transient network/API hiccups (connection reset, timeout,
+                # 5xx...) while re-checking the order against its
+                # marketplace must not kill the whole batch over a single
+                # blip: skip just this order for now (it stays pending and
+                # is retried on a later batch) and keep going. Only a RUN
+                # of consecutive failures (CUSTOMER_SMS_STATUS_FAIL_LIMIT,
+                # default 5) stops the batch - that signals a real outage
+                # (marketplace down, no network) rather than one bad
+                # connection, so there's no point burning through the rest
+                # of the queue one tick at a time.
+                state["status_check_fails"] = state.get("status_check_fails", 0) + 1
+                limit = _env_int("CUSTOMER_SMS_STATUS_FAIL_LIMIT", 5)
+                log.warning(
+                    "sms_batch: status check failed for %s order %s (%d/%d): %s",
+                    platform, order_id, state["status_check_fails"], limit, exc,
+                )
+                if state["status_check_fails"] >= limit:
+                    self._finish(
+                        repo, state,
+                        f"بررسی وضعیت سفارش پشت‌سرهم {limit} بار ناموفق بود - آخرین خطا "
+                        f"(سفارش {order_id}, {platform}): {exc}",
+                    )
+                    return
+                self._save(repo, state)
+                return  # try the next one on the next tick; this order stays pending
+            state["status_check_fails"] = 0
             if reason:
                 repo.mark_customer_sms_skipped(platform, order_id, reason)
                 state["skipped"].append([platform, order_id, reason])
