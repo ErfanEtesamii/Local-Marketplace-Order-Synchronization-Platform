@@ -118,8 +118,8 @@ def test_both_custom_report_labels_start_the_picker(label):
     "button, window, title, label",
     [
         (_REPORT_LAST_24H_BUTTON_TEXT, "today", "📊 گزارش امروز", ""),
-        (_REPORT_LAST_7D_BUTTON_TEXT, timedelta(days=7), "📊 گزارش ۷ روز گذشته", "۷ روز"),
-        (_REPORT_LAST_30D_BUTTON_TEXT, timedelta(days=30), "📊 گزارش ۳۰ روز گذشته", "۳۰ روز"),
+        (_REPORT_LAST_7D_BUTTON_TEXT, timedelta(days=7), "📊 گزارش 7 روز گذشته", "7 روز"),
+        (_REPORT_LAST_30D_BUTTON_TEXT, timedelta(days=30), "📊 گزارش 30 روز گذشته", "30 روز"),
     ],
 )
 def test_button_sends_rolling_report_with_note(button, window, title, label):
@@ -153,7 +153,7 @@ def test_button_sends_rolling_report_with_note(button, window, title, label):
     assert lines[1].startswith("🚀 از ") and lines[2].startswith("🏁 تا ")
     assert lines[3] == "" and lines[4] == "━━━━━━━━━━━━━━━━━━━━"
     if window == "today":
-        assert " — ۰۰:۰۰" in lines[1]    # today starts at Iran-local midnight
+        assert " — 00:00" in lines[1]    # today starts at Iran-local midnight
     assert "└─ 3 معامله\n└─ 250,000 ریال" in text      # Total == sum of Channels
     assert "🔴 دیجی‌کالا\n└─ 2 سفارش\n└─ 200,000 ریال" in text
     assert text.rstrip().endswith(_AUTO_DAILY_REPORT_NOTE)
@@ -220,7 +220,7 @@ def test_other_admins_are_told_who_pulled_the_report(monkeypatch):
         n._handle_report_message({"chat": {"id": CHAT}, "text": _REPORT_LAST_30D_BUTTON_TEXT})
 
     assert [c[0][0] for c in post.call_args_list] == [42]
-    assert "گزارش ۳۰ روز گذشته" in post.call_args_list[0][0][1]
+    assert "گزارش 30 روز گذشته" in post.call_args_list[0][0][1]
 
 
 def test_owner_report_pull_is_not_announced_to_other_admins(monkeypatch):

@@ -293,9 +293,9 @@ for _texts, _title, _window, _label in (
     ((_REPORT_LAST_24H_BUTTON_TEXT, _LEGACY_LAST_24H_BUTTON_TEXT, _LEGACY_24H_SHORT_BUTTON_TEXT),
      "📊 گزارش امروز", _TODAY_WINDOW, ""),
     ((_REPORT_LAST_7D_BUTTON_TEXT, _LEGACY_LAST_7D_BUTTON_TEXT),
-     "📊 گزارش ۷ روز گذشته", timedelta(days=7), "۷ روز"),
+     "📊 گزارش 7 روز گذشته", timedelta(days=7), "7 روز"),
     ((_REPORT_LAST_30D_BUTTON_TEXT, _LEGACY_LAST_30D_BUTTON_TEXT),
-     "📊 گزارش ۳۰ روز گذشته", timedelta(days=30), "۳۰ روز"),
+     "📊 گزارش 30 روز گذشته", timedelta(days=30), "30 روز"),
 ):
     for _text in _texts:
         _ROLLING_REPORTS[_text] = (_title, _window, _label)
@@ -311,7 +311,7 @@ _CUSTOM_REPORT_BUTTON_TEXTS = (_REPORT_CUSTOM_BUTTON_TEXT, _REPORT_MENU_BUTTON_T
 # daily report on the first poll cycle after Iran-local midnight (see
 # _check_daily_rollover). Worded "every night" rather than "tonight" so it
 # is still correct when someone pulls a report at 00:30.
-_AUTO_DAILY_REPORT_NOTE = "🕛 گزارش روزانه هر شب ساعت ۱۲ به‌صورت خودکار ارسال می‌شود."
+_AUTO_DAILY_REPORT_NOTE = "🕛 گزارش روزانه هر شب ساعت 12 به‌صورت خودکار ارسال می‌شود."
 
 # Key under which the getUpdates offset is persisted, via Repository's
 # report_progress table (see get/set_report_marker) - reused as the
@@ -370,7 +370,7 @@ def _jalali_from_key(key: str) -> "jdatetime.date":
 
 
 def _jalali_date_str(d: "jdatetime.date") -> str:
-    return _to_persian_digits(f"{d.year:04d}/{d.month:02d}/{d.day:02d}")
+    return f"{d.year:04d}/{d.month:02d}/{d.day:02d}"
 
 
 def _jalali_days_in_month(year: int, month: int) -> int:
@@ -1010,38 +1010,14 @@ class TelegramNotifier:
         self._deliver(ref_id, message, repository, description)
 
     def _format_new_deal_message(self, deal: "NewDealInfo") -> str:
-        """Manual-entry counterpart to _format_new_order_message() -
-        client request 2026-09 follow-up: same box layout/emoji style
-        as the automatic order message, title text is the only
-        intentional difference ("پیام دوم باید مثل پیام اول باشه فقط
-        تایتلش فرق کنه").
+        """Same compact layout as _format_new_order_message() (client
+        request 2026-12: no title / captions / deal id), plus
+        a #ثبت_دستی tag above the time.
 
-        TWO fields the automatic message has that this one CANNOT
-        show for real, confirmed against Didar's own documented
-        response shape (see DidarDealClient.get_won_stats()'s
-        docstring):
-          - a per-product quantity/price breakdown - POST
-            /deal/getdealdetail never returns DealItems, for ANY deal
-            (manual or automatic), so there is no API call this
-            project could make to read it back once the deal exists.
-            The "محصولات" line below shows the Deal's own Title
-            instead - the only line-item text Didar actually returns -
-            rather than inventing quantities/prices that were never
-            entered anywhere this program can read.
-          - a shipping figure - same reason, never round-trips through
-            Didar. Left out entirely rather than guessed as 0.
-        Because of that, "مبلغ کل" here is Deal.Price as a single
-        number, not products+shipping added together like the
-        automatic message (there is no reliable split to add).
-
-        پلتفرم is NewDealInfo.platform_label (best-effort - see
-        DidarDealPoller._deal_info_from_detail()'s docstring on why
-        this isn't guaranteed) matched against this project's own
-        known marketplace titles for the matching emoji; an
-        unrecognized label falls back to a plain 🟡 with the raw label
-        text, and no label at all falls back to "نامشخص" - a human
-        typing a deal into Didar by hand isn't required to pick a
-        marketplace Label."""
+        Didar's getdealdetail never returns DealItems or a shipping
+        figure, so the Deal's own Title is the single item line, and
+        "مبلغ کل" is Deal.Price - no quantity, products total or
+        shipping is invented."""
         if deal.platform_label:
             emoji = _PLATFORM_EMOJI_BY_TITLE.get(deal.platform_label, "🟡")
             platform_name = deal.platform_label
@@ -1049,29 +1025,24 @@ class TelegramNotifier:
             emoji, platform_name = "🟡", "نامشخص"
 
         when = self._format_jalali_datetime(deal.register_time)
-        reference = f"#{deal.code}" if deal.code else deal.deal_id
 
         return (
-            "🟡 سفارش جدید در دیدار به صورت دستی ثبت شد\n"
-            "🛍 پلتفرم:\n"
             f"{emoji} {platform_name}\n"
-            "👤 مشتری:\n"
-            f"{deal.customer_name or 'نامشخص'}\n"
-            "📦 محصولات:\n"
-            f"{deal.title}\n"
+            f"👤 {deal.customer_name or 'نامشخص'}\n"
+            "\n"
+            f"{_emoji_number(1)} {deal.title}\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
             "💳 مبلغ کل:\n"
             f"{_format_rial(deal.price)} ریال\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
-            f"🕐 {when}\n"
-            "🟡 ثبت دستی در دیدار\n"
-            f"شناسه معامله: {reference}\n"
-            f"#{platform_name}"
+            "\n"
+            "#ثبت_دستی\n"
+            f"🕐 {when}"
         )
 
     def _format_jalali_datetime(self, dt: Optional[datetime]) -> str:
-        """Iran-local "YYYY/MM/DD — HH:MM" in Persian digits, matching the
-        feature request's example (۱۴۰۵/۰۶/۰۹ — ۱۸:۴۲). `dt` is assumed
+        """Iran-local "YYYY/MM/DD — HH:MM" in English digits (client request
+        2026-12), e.g. 1405/06/09 — 18:42. `dt` is assumed
         UTC if naive (matches how NormalizedOrder.created_at is produced);
         None falls back to the current time."""
         if dt is None:
@@ -1080,8 +1051,7 @@ class TelegramNotifier:
             local = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
             local = local.astimezone(IRAN_TZ)
         jalali = jdatetime.date.fromgregorian(date=local.date())
-        text = f"{_jalali_date_str(jalali)} — {local.hour:02d}:{local.minute:02d}"
-        return _to_persian_digits(text)
+        return f"{_jalali_date_str(jalali)} — {local.hour:02d}:{local.minute:02d}"
 
     # ------------------------------------------------------------------
     # Aggregate reports (Requirements 2-4)
@@ -2007,4 +1977,4 @@ class TelegramNotifier:
     def _post_message(self, chat_id: Union[int, str], text: str) -> None:
         """sendMessage for one chat_id/chunk - see _request()."""
         assert self._client is not None  # only called after is_configured()
-        self._request(self._client, "sendMessage", chat_id=chat_id, text=text)
+        self._request(self._client, "sendMessage", chat_id=chat_id, text=text)

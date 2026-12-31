@@ -28,8 +28,8 @@ def test_message_contents():
     assert "3,000,000 ریال × 2" in text
     assert "6,000,000 ریال" in text
     assert "377721560" in text
-    assert "۲۳:۳۰" in text  # Iran-local time, Persian digits
-    assert text.endswith("۲۳:۳۰")
+    assert "23:30" in text  # Iran-local time, English digits
+    assert text.endswith("23:30")
     assert "#" not in text and "ثبت موفق" not in text
 
 

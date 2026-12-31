@@ -194,7 +194,7 @@ def test_full_range_pick_sends_report_with_correct_period(repo):
     assert final_chat_id == 775753176
     assert final_message_id == 42
     assert "از" in final_text and "تا" in final_text
-    assert "1405" not in final_text  # dates are rendered in Persian digits
+    assert "1405/04/03" in final_text  # dates are rendered in English digits
     # Shared layout (format_channel_report): total block, then one block
     # per fixed Channel - no Pending/Won/Lost split.
     assert final_text.startswith("📊 گزارش بازه دلخواه")
