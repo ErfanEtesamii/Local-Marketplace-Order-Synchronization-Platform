@@ -97,11 +97,11 @@ def test_every_periodic_report_uses_shared_path_and_layout(repo, sender, arg, ti
     text = mock_send.call_args[0][0]
 
     # Header = title + the shared "🚀 از / 🏁 تا" window lines; calendar
-    # windows end at ۲۳:۵۹ of their last day, not the next day's ۰۰:۰۰.
+    # windows end at 23:59 of their last day, not the next day's 00:00.
     header = text.split("\n")
     assert header[0] == title
-    assert header[1].startswith("🚀 از ") and header[1].endswith(" — ۰۰:۰۰")
-    assert header[2].startswith("🏁 تا ") and header[2].endswith(" — ۲۳:۵۹")
+    assert header[1].startswith("🚀 از ") and header[1].endswith(" — 00:00")
+    assert header[2].startswith("🏁 تا ") and header[2].endswith(" — 23:59")
     assert "📦 کل معاملات\n└─ 20 معامله\n" in text
     assert "معامله\n└─" in text and text.rstrip().endswith("#گزارش")
     assert "برگرفته" not in text and "📅" not in text
@@ -174,7 +174,7 @@ def test_custom_range_report_uses_same_shared_path_and_layout(repo):
                              _iran_midnight_utc(jdatetime.date(1405, 6, 11)))]
     text = mock_edit.call_args[0][2]
     assert text.startswith("📊 گزارش بازه دلخواه\n🚀 از ")
-    assert "\n🏁 تا " in text.split("\n\n")[0] and " — ۲۳:۵۹" in text.split("\n\n")[0]
+    assert "\n🏁 تا " in text.split("\n\n")[0] and " — 23:59" in text.split("\n\n")[0]
     assert "📦 کل معاملات\n└─ 20 معامله\n" in text
     for forbidden in FORBIDDEN:
         assert forbidden not in text

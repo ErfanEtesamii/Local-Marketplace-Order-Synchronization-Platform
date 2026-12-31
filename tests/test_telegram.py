@@ -215,7 +215,7 @@ def test_format_new_order_message_matches_exact_template():
     # module's own arithmetic and is safe to assert literally.
     local_date = order.created_at.astimezone(IRAN_TZ).date()
     jalali = jdatetime.date.fromgregorian(date=local_date)
-    expected_date_str = notifier._to_persian_digits(f"{jalali.year:04d}/{jalali.month:02d}/{jalali.day:02d}")
+    expected_date_str = f"{jalali.year:04d}/{jalali.month:02d}/{jalali.day:02d}"
 
     assert message == (
         "🔴 دیجی‌کالا\n"
@@ -232,7 +232,7 @@ def test_format_new_order_message_matches_exact_template():
         "130,000 ریال\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
         "\n"
-        f"🕐 {expected_date_str} — ۱۸:۴۲"
+        f"🕐 {expected_date_str} — 18:42"
     )
 
 
@@ -458,12 +458,13 @@ def test_notify_new_deal_actually_sends_message(monkeypatch, repo):
     body = json.loads(send_route.calls[0].request.content)
     assert body["chat_id"] == 775753176
     text = body["text"]
-    assert "سفارش جدید در دیدار به صورت دستی ثبت شد" in text
-    assert "فرازهنر" in text
+    assert "به صورت دستی" not in text
+    assert "فرازهنر" in text.split("\n")[0]
     assert "علی رضایی" in text
     assert "250,000" in text
-    assert "معامله علی رضایی" in text  # falls back to Deal Title as the "محصولات" line
-    assert "4242" in text
+    assert "معامله علی رضایی" in text  # the Deal Title is the single item line
+    assert "4242" not in text
+    assert "\n#ثبت_دستی\n🕐 " in text
     assert "parse_mode" not in body
 
 
@@ -826,4 +827,4 @@ def test_send_daily_report_noops_when_not_configured(repo, monkeypatch):
 
 
 if __name__ == "__main__":
-    pytest.main([__file__, "-v"])
+    pytest.main([__file__, "-v"])
